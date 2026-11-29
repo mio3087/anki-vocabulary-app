@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect, useRef, useState, type ChangeEvent } from "react";
-import Link from "next/link";
 import { onAuthStateChanged, type User } from "firebase/auth";
 import { CognitiveAnalytics, useCognitiveRecorder } from "./cognitive-analytics";
 import { useLanguage } from "@/app/component/AppLanguage";
@@ -384,7 +383,8 @@ export default function Page() {
   const [mistakeCsvScope, setMistakeCsvScope] = useState<"all" | "normal" | "quick">("all");
   const [speechLanguage, setSpeechLanguage] = useState("zh-CN");
 
-  const [challengeMode, setChallengeMode] = useState<"50" | "unlimited">("unlimited");
+  const [challengeMode, setChallengeMode] = useState<"normal" | "50" | "unlimited">("50");
+  const autoStartRef = useRef(false);
   const [activeChallengeMode, setActiveChallengeMode] = useState<"normal" | "50" | "100" | "unlimited">("normal");
   const [quickRemainingMs, setQuickRemainingMs] = useState(100000);
   const [quickPaused, setQuickPaused] = useState(false);
@@ -1498,7 +1498,8 @@ export default function Page() {
     const id=window.setInterval(tick,500);document.addEventListener("visibilitychange",visibility);
     return ()=>{window.clearInterval(id);document.removeEventListener("visibilitychange",visibility);};
   },[studyMode,showSummaryModal,activeChallengeMode]);
-  const startStudy = () => {
+  const startStudy = (mode: "normal" | "50" | "unlimited" = challengeMode) => {
+    if (rewardBusyRef.current) return;
     if (!authReady || !auth.currentUser) {
       alert("XPを保存するため、ログイン状態を確認してから学習を開始してください。");
       return;
@@ -1548,10 +1549,10 @@ export default function Page() {
     setRewardEarnedCoins(0);
     cognitive.reset();
     answerHistoryRef.current = [];
-    quickModeRef.current = challengeMode;
-    setActiveChallengeMode(challengeMode);
+    quickModeRef.current = mode;
+    setActiveChallengeMode(mode);
     const now = Date.now();
-    const limitMs = challengeMode === "50" ? 50000 : 0;
+    const limitMs = mode === "50" ? 50000 : 0;
     quickRemainingRef.current = limitMs;
     quickDeadlineRef.current = limitMs ? now + limitMs : null;
     quickActiveStartedRef.current = now;
@@ -1569,10 +1570,21 @@ export default function Page() {
     setAnalyticsElapsed(0);
     sessionIdRef.current = createId();
     sessionUidRef.current = auth.currentUser.uid;
-    cognitive.activity({id: sessionIdRef.current + ":start", feature:"study/" + challengeMode, kind:"start", sessionId:sessionIdRef.current, language:deck.language, deck:deck.name, mode:challengeMode, target:selectedCards.length,...(visitRef.current?{visitId:visitRef.current.id,...(visitRef.current.valid?{elapsedMs:Math.round(performance.now()-visitRef.current.ready),...(visitRef.current.deckAt===null?{}:{deckElapsedMs:Math.round(performance.now()-visitRef.current.deckAt)})}: {})}: {})});
+    cognitive.activity({id: sessionIdRef.current + ":start", feature:"study/" + mode, kind:"start", sessionId:sessionIdRef.current, language:deck.language, deck:deck.name, mode:mode, target:selectedCards.length,...(visitRef.current?{visitId:visitRef.current.id,...(visitRef.current.valid?{elapsedMs:Math.round(performance.now()-visitRef.current.ready),...(visitRef.current.deckAt===null?{}:{deckElapsedMs:Math.round(performance.now()-visitRef.current.deckAt)})}: {})}: {})});
     retryRewardRef.current = null;
+    setChallengeMode(mode);
+    setShowSummaryModal(false);
+    setSummaryData(null);
     setStudyMode(true);
   };
+
+  // Start once on deliberate deck entry, never on summary close or data updates.
+  useEffect(() => {
+    if (!autoStartRef.current || !deckOpen || loading || !authReady || !authUser || loadError || studyMode || showSummaryModal) return;
+    autoStartRef.current = false;
+    const deck = decks.find(d => d.name === currentDeck);
+    if (deck?.cards.length) startStudy("50");
+  });
 
   const saveStudyRecord = async (
     correctCount: number,
@@ -1807,6 +1819,12 @@ if (deckSaveErrorsRef.current.length > 0) {
   };
 
   finishStudyRef.current = finishStudy;
+
+  const restartStudy = (mode: "normal" | "50" | "unlimited") => {
+    if (rewardBusyRef.current || !showSummaryModal) return;
+    if (rewardSaveStatus === "failed" && !confirm("XPが未保存です。再保存せずに次の学習を開始しますか？")) return;
+    startStudy(mode);
+  };
 
   const closeSummaryModal = () => {
     if (rewardBusyRef.current) return;
@@ -2110,8 +2128,13 @@ if (deckSaveErrorsRef.current.length > 0) {
               ))}
             </div>
           )}
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: 10, marginTop: 24 }}>
+            <button type="button" disabled={rewardBusy} onClick={() => restartStudy("50")} style={primaryButtonStyle}>⚡ 次の50秒</button>
+            <button type="button" disabled={rewardBusy} onClick={() => restartStudy("unlimited")} style={secondaryButtonStyle}>∞ 無制限チャレンジ</button>
+            <button type="button" disabled={rewardBusy} onClick={() => restartStudy("normal")} style={{...secondaryButtonStyle, gridColumn:"1 / -1"}}>通常学習</button>
+          </div>
           <button type="button" onClick={closeSummaryModal} style={{ ...primaryButtonStyle, width: "100%", marginTop: 24, padding: 15 }}>
-            デッキ一覧に戻る
+            デッキ詳細に戻る
           </button>
         </section>
       </main>
@@ -2155,8 +2178,8 @@ if (deckSaveErrorsRef.current.length > 0) {
             <div style={{ textAlign: "center", marginBottom: 18 }}>
               <div style={{ fontSize: 13, color: "#718675", fontWeight: 700 }}>QUICK CHALLENGE</div>
               <div aria-live="off" style={{ fontSize: 36, fontVariantNumeric: "tabular-nums", fontWeight: 750, margin: "8px 0" }}>
-                {Math.floor(quickRemainingMs / 60000).toString().padStart(2, "0")}:
-                {Math.floor((quickRemainingMs % 60000) / 1000).toString().padStart(2, "0")}
+                {Math.floor((activeChallengeMode === "unlimited" ? Math.floor(quickRemainingMs / 1000) : Math.ceil(quickRemainingMs / 1000)) / 60).toString().padStart(2, "0")}:
+                {((activeChallengeMode === "unlimited" ? Math.floor(quickRemainingMs / 1000) : Math.ceil(quickRemainingMs / 1000)) % 60).toString().padStart(2, "0")}
               </div>
               <button type="button" style={secondaryButtonStyle} onClick={quickPaused ? resumeChallenge : pauseChallenge}>
                 {quickPaused ? "▶ 再開" : "Ⅱ 一時停止"}
@@ -2915,17 +2938,17 @@ if (deckSaveErrorsRef.current.length > 0) {
         <section style={{ marginTop: 18, padding: 16, border: "1px solid #E5E5EA", borderRadius: 16, background: "#FFFFFF" }}>
           <strong style={{ display: "block", marginBottom: 10 }}>学習モード</strong>
           <div style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: 8 }}>
-            {([ ["50", "⚡ 50秒"], ["unlimited", "∞ 無制限・全範囲"] ] as const).map(([value, label]) => (
-              <button key={value} type="button" data-observe={`モード：${value === "50" ? "50秒" : "無制限"}`} onClick={() => setChallengeMode(value)}
-                style={{ ...secondaryButtonStyle, padding: 12, border: challengeMode === value ? "2px solid #718675" : "1px solid #E5E5EA", background: challengeMode === value ? "#F1F5F1" : "white" }}>
+            {([ ["50", "⚡ 50秒"], ["unlimited", "∞ 無制限チャレンジ"], ["normal", "通常学習"] ] as const).map(([value, label]) => (
+              <button key={value} type="button" data-observe={`モード：${label}`} onClick={() => startStudy(value)}
+                style={{ ...secondaryButtonStyle, padding: 12, gridColumn: value === "normal" ? "1 / -1" : undefined, border: challengeMode === value ? "2px solid #718675" : "1px solid #E5E5EA", background: challengeMode === value ? "#F1F5F1" : "white" }}>
                 {label}
               </button>
             ))}
           </div>
-          <p style={{ fontSize: 12, color: "#777", marginBottom: 0 }}>50秒は短時間チャレンジ。無制限は選択した暗記レベルの全範囲を学習します。</p>
+          <p style={{ fontSize: 12, color: "#777", marginBottom: 0 }}>ボタンを押すとすぐに開始します。通常学習はタイムアタックなしで、通常学習として記録します。無制限チャレンジは従来のQuick Challengeとして記録します。</p>
         </section>
         <button
-          data-observe="学習開始" onClick={startStudy}
+          data-observe="学習開始" onClick={() => startStudy(challengeMode)}
           style={{
             ...primaryButtonStyle,
             width: "100%",
@@ -3205,11 +3228,14 @@ if (deckSaveErrorsRef.current.length > 0) {
     const lang = languageOptions.find(([code]) => code === deck.language)?.[1] ?? deck.language;
     return (
       <article key={deck.name} style={{border:"1px solid #E2E8E4", borderRadius:14, background:"#FFFFFF", marginBottom:10, overflow:"hidden"}}>
-        <button type="button" data-observe="デッキを開く" onClick={() => {setCurrentDeck(deck.name); setStudyStatusFilter("all"); setDeckOpen(true);}} style={{display:"flex",alignItems:"center",gap:12,width:"100%",padding:14,border:0,background:"white",textAlign:"left",cursor:"pointer",color:"#26372D"}}>
+        <button type="button" data-observe="デッキを開く" onClick={() => {autoStartRef.current = true; setCurrentDeck(deck.name); setStudyStatusFilter("all"); setDeckOpen(true);}} style={{display:"flex",alignItems:"center",gap:12,width:"100%",padding:14,border:0,background:"white",textAlign:"left",cursor:"pointer",color:"#26372D"}}>
           {deck.coverImageUrl ? <img src={deck.coverImageUrl} alt="" style={{width:48,height:48,borderRadius:10,objectFit:"cover",flexShrink:0}}/> : <span style={{width:48,height:48,borderRadius:10,background:"#EDF3EF",display:"grid",placeItems:"center",flexShrink:0,fontSize:14,fontWeight:700,color:"#456B55"}}>{deck.language.split("-")[0].toUpperCase()}</span>}
           <span style={{flex:1,minWidth:0}}><strong style={{display:"block",fontSize:16,overflowWrap:"anywhere",lineHeight:1.4}}>{deck.name}</strong><span style={{display:"block",fontSize:12,color:"#68766D",marginTop:5}}>{lang} · {deck.cards.length.toLocaleString()}語</span></span>
           <span style={{textAlign:"right",flexShrink:0}}><small style={{display:"block",color:"#68766D",fontSize:11}}>全範囲1周</small><strong style={{display:"block",fontSize:15,color:"#456B55",marginTop:4}}>{timeFormat(estimateTime(prediction.speed,deck.cards.length))}</strong>{prediction.label && <small style={{fontSize:10,color:"#68766D"}}>{prediction.label}</small>}</span><span aria-hidden="true" style={{color:"#87948B",fontSize:20}}>›</span>
         </button>
+        <div style={{padding:"0 14px 12px",display:"flex",gap:8,flexWrap:"wrap"}}>
+          <button type="button" style={secondaryButtonStyle} onClick={()=>{autoStartRef.current=false;setCurrentDeck(deck.name);setStudyStatusFilter("all");setDeckOpen(true);}}>デッキ詳細・設定</button>
+          </div>
         <div style={{padding:"0 14px 12px"}}><div style={{display:"flex",justifyContent:"space-between",gap:8,fontSize:11,color:"#68766D",marginBottom:6}}><span>学習済み {reviewed}/{deck.cards.length}</span><span>覚えた・完璧 {percent}%</span></div><div role="progressbar" aria-label="覚えた・完璧の割合" aria-valuenow={percent} aria-valuemin={0} aria-valuemax={100} style={{height:5,background:"#E9EEEA",borderRadius:5,overflow:"hidden"}}><div style={{width:`${percent}%`,height:"100%",background:"#718675"}}/></div></div>
         <details style={{borderTop:"1px solid #EDF0ED",padding:"9px 14px",fontSize:12,color:"#526B58"}}><summary style={{cursor:"pointer",fontWeight:600}}>デッキ管理{duplicates > 0 ? ` · 重複候補 ${duplicates}組` : ""}</summary><div style={{display:"flex",flexWrap:"wrap",gap:8,alignItems:"center",marginTop:12}}>
           <button type="button" style={secondaryButtonStyle} disabled={deckIndex===0} onClick={()=>moveDeckOrder(list,deckIndex,"up")} aria-label="上に移動">↑</button><button type="button" style={secondaryButtonStyle} disabled={deckIndex===list.length-1} onClick={()=>moveDeckOrder(list,deckIndex,"down")} aria-label="下に移動">↓</button>
@@ -3286,22 +3312,9 @@ if (deckSaveErrorsRef.current.length > 0) {
 
       </header>
 
-      <Link
-        href="/exam"
-        data-observe="試験・資格研究室を開く"
-        style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, padding: "16px 18px", marginBottom: 16, border: "1px solid #E5E5EA", borderRadius: 12, background: "#FFFFFF", color: "#1D1D1F", textDecoration: "none" }}
-      >
-        <span style={{ display: "grid", gap: 5 }}>
-          <small style={{ color: "var(--anki-theme-color, #718675)", letterSpacing: "0.12em", fontWeight: 700 }}>EXAM OBSERVATORY</small>
-          <strong style={{ fontSize: 16 }}>試験・資格研究室</strong>
-          <span style={{ fontSize: 13, color: "#646C80", lineHeight: 1.6 }}>合格証・不合格通知を記録し、成績と成長を分析する</span>
-        </span>
-        <span aria-hidden="true" style={{ fontSize: 22, color: "var(--anki-theme-color, #718675)" }}>→</span>
-      </Link>
-
       <details style={{margin:"0 0 16px",border:"1px solid #E5E5EA",borderRadius:12,padding:"12px 16px",background:"white"}}>
         <summary data-observe="Learning Observatory" style={{cursor:"pointer",fontWeight:600,fontSize:15,color:"#51458B"}}>◉ Learning Observatory</summary>
-      <LearningTimeAnalytics decks={decks} records={studyRecords} mode={timeMode} setMode={setTimeMode} period={timePeriod} setPeriod={setTimePeriod} mistakes={d=>getMistakeCards(d,"all").length} openDeck={(d,weak)=>{setCurrentDeck(d.name);setSpeechLanguage(d.language);setStudyStatusFilter(weak?"mistakes":"all");setDeckOpen(true);}} />
+      <LearningTimeAnalytics decks={decks} records={studyRecords} mode={timeMode} setMode={setTimeMode} period={timePeriod} setPeriod={setTimePeriod} mistakes={d=>getMistakeCards(d,"all").length} openDeck={(d,weak)=>{autoStartRef.current=true;setCurrentDeck(d.name);setSpeechLanguage(d.language);setStudyStatusFilter(weak?"mistakes":"all");setDeckOpen(true);}} />
       </details>
       {authUser && <CognitiveAnalytics key={authUser.uid} uid={authUser.uid} revision={cognitive.revision} errors={cognitive.errors} retry={cognitive.retry} records={studyRecords} catalog={decks.map(d=>({name:d.name,language:d.language}))} />}
       {/* 重複チェック・自動一括削除モーダル */}
