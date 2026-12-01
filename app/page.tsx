@@ -81,6 +81,7 @@ type StudyRecord = {
 };
 
 const languageOptions = [
+  ["en-US", "英語"],
   ["zh-CN", "中国語（簡体字）"],
   ["zh-TW", "中国語（繁体字）"],
   ["de-DE", "ドイツ語"],
@@ -375,6 +376,8 @@ export default function Page() {
   const [currentDeck, setCurrentDeck] = useState("");
   const [deckOpen, setDeckOpen] = useState(false);
   const [answerMode, setAnswerMode] = useState<"2" | "4">("2");
+  const [quizMode, setQuizMode] = useState(false);
+  const [quizDirection, setQuizDirection] = useState<"foreign-to-japanese" | "japanese-to-foreign">("foreign-to-japanese");
   const [studyStatusFilter, setStudyStatusFilter] = useState<
     "all" | "unlearned" | "weak" | "vague" | "mistakes"
   >("all");
@@ -1214,7 +1217,12 @@ export default function Page() {
         const importedCards: Card[] = [];
         for (const parts of parsedRows) {
           // 分析用CSVのヘッダーはカードとして読み込まない。
-          if (parts[0] === "front" && parts[1] === "pinyin" && parts[2] === "japanese") continue;
+          const headerCells = parts.slice(0, 5).map((value) => value.trim().toLocaleLowerCase());
+          const isEnglishHeader = headerCells[0] === "front" && headerCells[1] === "pinyin" && headerCells[2] === "japanese";
+          const isJapaneseHeader = ["外国語単語", "外国語", "単語"].includes(parts[0]?.trim() ?? "")
+            && ["国際発音記号・ハングル発音・ピンイン", "発音記号", "発音", "ipa・ハングル発音・ピンイン"].includes(parts[1]?.trim() ?? "")
+            && ["日本語", "日本語訳", "意味"].includes(parts[2]?.trim() ?? "");
+          if (isEnglishHeader || isJapaneseHeader) continue;
           const card: Card = {
             id: createId(),
             front: (parts[0] || "").trim(),
@@ -1419,6 +1427,29 @@ export default function Page() {
       return (card.incorrectCount || 0) > 0 ||
         (card.normalIncorrectCount || 0) > 0 || (card.quickIncorrectCount || 0) > 0;
     });
+
+  // 学習結果画面から、そのセッションで不正解だったカードを5列CSVで出力する。
+  // 4択の誤答もanswerCard(false, ...)を通るため、通常学習・タイムアタックと同じように含まれる。
+  // 同じカードを複数回間違えた場合は1行にまとめ、既存のCSV列順を維持する。
+  const downloadCardsAsWeakCSV = (cards: Card[], deckName: string) => {
+    const uniqueCards = Array.from(new Map(cards.map((card) => [card.id, card])).values());
+    if (!uniqueCards.length) return alert("今回間違えた単語はありません。");
+    const csvCell = (value: string | number | undefined) => `"${String(value ?? "").replace(/"/g, '""')}"`;
+    const rows = uniqueCards.map((card) =>
+      [card.front, card.pinyin, card.japanese, card.example, card.exampleJapanese]
+        .map(csvCell).join(",")
+    );
+    const blob = new Blob(["\uFEFF", rows.join("\r\n")], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `${(deckName || "Anki").replace(/[\\/:*?"<>|]/g, "_")}-今回の苦手単語.csv`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    // 一部ブラウザでダウンロード開始前にURLが破棄されるのを避ける。
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
 
   const downloadMistakesCSV = (deck: Deck, analysis: boolean, scope: "all" | "normal" | "quick" = "all") => {
     const mistakes = getMistakeCards(deck, scope);
@@ -1805,14 +1836,31 @@ if (deckSaveErrorsRef.current.length > 0) {
   setRewardSaveMessage((previous) => `${previous} カード保存にも失敗しました: ${deckSaveErrorsRef.current[0]}`);
 }
 
+    // 4択・通常学習・タイムアタックを問わず、answerCardで不正解になったカードを
+    // セッションの苦手単語として集計する。同じカードを複数回間違えた場合は1件にまとめる。
+    const sessionMissedCards = Array.from(
+      new Map(
+        answerHistoryRef.current
+          .filter((entry) => !entry.correct)
+          .map((entry) => [entry.card.id, entry.card] as const)
+      ).values()
+    );
+    const sessionRememberedCards = Array.from(
+      new Map(
+        answerHistoryRef.current
+          .filter((entry) => entry.correct)
+          .map((entry) => [entry.card.id, entry.card] as const)
+      ).values()
+    );
+
     setSummaryData({
       total,
       correct: finalCorrect,
       incorrect: finalIncorrect,
       rate,
       durationSec,
-      missed: answerHistoryRef.current.filter((entry) => !entry.correct).map((entry) => entry.card),
-      remembered: answerHistoryRef.current.filter((entry) => entry.correct).map((entry) => entry.card),
+      missed: sessionMissedCards,
+      remembered: sessionRememberedCards,
     });
 
     setShowSummaryModal(true);
@@ -2116,17 +2164,23 @@ if (deckSaveErrorsRef.current.length > 0) {
           {summary.missed.length === 0 ? (
             <p style={{ color: "#456B55" }}>今回間違えた単語はありません！</p>
           ) : (
-            <div style={{ maxHeight: 320, overflowY: "auto", border: "1px solid #E5E5EA", borderRadius: 12 }}>
-              {summary.missed.map((card, index) => (
-                <div key={`${card.id}-${index}`} style={{ padding: "12px 14px", borderBottom: index === summary.missed.length - 1 ? "none" : "1px solid #EEE" }}>
-                  <strong>{card.front}</strong>
-                  {card.pinyin && <span style={{ marginLeft: 10, color: "#777", fontSize: 13 }}>{card.pinyin}</span>}
-                  <div style={{ marginTop: 4 }}>{card.japanese}</div>
-                  {card.example && <div style={{ marginTop: 6, color: "#777", fontSize: 13 }}>{card.example}</div>}
-                  {card.exampleJapanese && <div style={{ color: "#777", fontSize: 13 }}>{card.exampleJapanese}</div>}
-                </div>
-              ))}
-            </div>
+            <>
+              <div style={{ maxHeight: 320, overflowY: "auto", border: "1px solid #E5E5EA", borderRadius: 12 }}>
+                {summary.missed.map((card, index) => (
+                  <div key={`${card.id}-${index}`} style={{ padding: "12px 14px", borderBottom: index === summary.missed.length - 1 ? "none" : "1px solid #EEE" }}>
+                    <strong>{card.front}</strong>
+                    {card.pinyin && <span style={{ marginLeft: 10, color: "#777", fontSize: 13 }}>{card.pinyin}</span>}
+                    <div style={{ marginTop: 4 }}>{card.japanese}</div>
+                    {card.example && <div style={{ marginTop: 6, color: "#777", fontSize: 13 }}>{card.example}</div>}
+                    {card.exampleJapanese && <div style={{ color: "#777", fontSize: 13 }}>{card.exampleJapanese}</div>}
+                  </div>
+                ))}
+              </div>
+              <button type="button" onClick={() => downloadCardsAsWeakCSV(summary.missed, currentDeck)} style={{ ...secondaryButtonStyle, width: "100%", marginTop: 10 }}>
+                苦手CSVをエクスポート（{new Set(summary.missed.map((card) => card.id)).size}語）
+              </button>
+              <p style={{ margin: "6px 0 0", color: "#777", fontSize: 11 }}>4択を含む今回の不正解単語のみ・既存の5列CSV形式・ヘッダーなし</p>
+            </>
           )}
           <div style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: 10, marginTop: 24 }}>
             <button type="button" disabled={rewardBusy} onClick={() => restartStudy("50")} style={primaryButtonStyle}>⚡ 次の50秒</button>
@@ -2148,6 +2202,41 @@ if (deckSaveErrorsRef.current.length > 0) {
     const remainingCards=Math.max(0,studyCards.length-currentAnswered);
     const historySpeed=timeSpeed(timeRecords(studyRecords,currentDeck,activeChallengeMode==="normal"?"normal":"quick",timePeriod,analyticsClock.current.scope==="mistakes"?"mistakes":undefined)) ?? timeSpeed(timeRecords(studyRecords,currentDeck,"all",timePeriod,analyticsClock.current.scope==="mistakes"?"mistakes":undefined));
     const liveSpeed=currentAnswered>=5 && analyticsClock.current.active>0 ? analyticsClock.current.active/currentAnswered : historySpeed;
+    // 4択の出題・選択肢には「外国語(front)」と「日本語(japanese)」だけを使用する。
+    // pinyin はIPA/ピンイン/ハングル発音の補助情報なので、クイズの選択肢には絶対に使用しない。
+    const quizPrompt = quizDirection === "foreign-to-japanese"
+      ? String(currentCard.front ?? "")
+      : String(currentCard.japanese ?? "");
+    const quizCorrectAnswer = quizDirection === "foreign-to-japanese"
+      ? String(currentCard.japanese ?? "")
+      : String(currentCard.front ?? "");
+    const quizChoiceField: "japanese" | "front" = quizDirection === "foreign-to-japanese" ? "japanese" : "front";
+    const quizOptions = (() => {
+      const seen = new Set<string>();
+      const sourceCards = decks.find((deck) => deck.name === currentDeck)?.cards ?? studyCards;
+      // 必ず指定フィールドだけを読む。card.pinyin や他の列へのフォールバックは禁止。
+      const pool = sourceCards
+        .map((card) => String(card[quizChoiceField] ?? "").trim())
+        .filter((value) => value.length > 0);
+      const unique = pool.filter((value) => {
+        const key = value.normalize("NFC").toLocaleLowerCase();
+        if (seen.has(key)) return false;
+        seen.add(key);
+        return true;
+      });
+      const stableHash = (value: string, multiplier: number, seed: number) =>
+        Array.from(`${currentCard.id}:${studyIndex}:${value}`).reduce(
+          (n, ch) => (n * multiplier + ch.charCodeAt(0)) >>> 0,
+          seed
+        );
+      const others = unique
+        .filter((value) => value !== quizCorrectAnswer)
+        .sort((a, b) => stableHash(a, 31, 7) - stableHash(b, 31, 7))
+        .slice(0, 3);
+      return [quizCorrectAnswer, ...others].filter(Boolean).sort(
+        (a, b) => stableHash(a, 33, 11) - stableHash(b, 33, 11)
+      );
+    })();
     return (
       <main
         style={{
@@ -2298,7 +2387,7 @@ if (deckSaveErrorsRef.current.length > 0) {
             </button>
           </div>
 
-          <div
+          {!quizMode && (<div
             onClick={() => { if (!showAnswer) cognitive.reveal(); setShowAnswer((previous) => !previous); }}
             style={{
               minHeight: "290px",
@@ -2325,7 +2414,7 @@ if (deckSaveErrorsRef.current.length > 0) {
                     wordBreak: "break-word",
                   }}
                 >
-                  {currentCard.front}
+                  {quizPrompt}
                 </div>
 
                 <div style={{ fontSize: "14px", color: "#8E8E93" }}>
@@ -2342,7 +2431,7 @@ if (deckSaveErrorsRef.current.length > 0) {
                     wordBreak: "break-word",
                   }}
                 >
-                  {currentCard.front}
+                  {quizPrompt}
                 </div>
 
                 <div
@@ -2363,7 +2452,7 @@ if (deckSaveErrorsRef.current.length > 0) {
                     marginBottom: "18px",
                   }}
                 >
-                  {currentCard.japanese || tx("study.noTranslation")}
+                  {quizCorrectAnswer || tx("study.noTranslation")}
                 </div>
 
                 {currentCard.example && (
@@ -2399,7 +2488,24 @@ if (deckSaveErrorsRef.current.length > 0) {
                 </button>
               </>
             )}
-          </div>
+          </div>)}
+
+          {quizMode && (
+            <section style={{ marginTop: 8, padding: 22, borderRadius: 18, background: "linear-gradient(145deg,#F2F7F2,#F8F7FF)", border: "1px solid #DDE8DD" }}>
+              <div style={{ fontSize: 11, letterSpacing: 2, fontWeight: 800, color: "#718675", textAlign: "center" }}>WORD LEGENDS · QUICK QUIZ</div>
+              <div style={{ textAlign: "center", fontSize: 12, color: "#8E8E93", marginTop: 12 }}>{quizDirection === "foreign-to-japanese" ? "この言葉の意味は？" : "日本語に合う外国語は？"}</div>
+              <div style={{ minHeight: 100, display: "grid", placeItems: "center", textAlign: "center", fontSize: 34, fontWeight: 800, lineHeight: 1.35, overflowWrap: "anywhere", padding: "16px 4px" }}>{quizPrompt || "（未登録）"}</div>
+              {quizOptions.length < 4 && <p style={{ textAlign: "center", fontSize: 12, color: "#9A7A45" }}>このデッキには選択肢が{quizOptions.length}個あります。カードが増えると4択になります。</p>}
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(2,minmax(0,1fr))", gap: 10, marginTop: 8 }}>
+                {quizOptions.map((optionText, index) => (
+                  <button key={`${currentCard.id}-${optionText}`} type="button" disabled={answerLockRef.current || quickPaused} onClick={() => answerCard(optionText === quizCorrectAnswer, optionText === quizCorrectAnswer ? "learned" : "weak", optionText === quizCorrectAnswer ? 5 : 1)} style={{ minHeight: 76, padding: "14px 10px", borderRadius: 13, border: "1px solid #DCE5DC", background: "#FFFFFF", color: "#26352A", fontSize: 16, fontWeight: 700, cursor: "pointer", overflowWrap: "anywhere", boxShadow: "0 2px 7px rgba(30,60,40,.05)" }}>
+                    <span style={{ display: "block", fontSize: 10, color: "#9AA69B", marginBottom: 6 }}>OPTION {index + 1}</span>{optionText}
+                  </button>
+                ))}
+              </div>
+              <div style={{ textAlign: "center", fontSize: 11, color: "#8E8E93", marginTop: 14 }}>正解は5日後に復習 · 不正解は翌日復習</div>
+            </section>
+          )}
 
           {showCardForm && (
             <div
@@ -2519,7 +2625,7 @@ if (deckSaveErrorsRef.current.length > 0) {
             </div>
           )}
 
-          {showAnswer && answerMode === "2" && (
+          {!quizMode && showAnswer && answerMode === "2" && (
             <div
               style={{
                 display: "grid",
@@ -2562,7 +2668,7 @@ if (deckSaveErrorsRef.current.length > 0) {
             </div>
           )}
 
-          {showAnswer && answerMode === "4" && (
+          {!quizMode && showAnswer && answerMode === "4" && (
             <div
               style={{
                 display: "grid",
@@ -2827,7 +2933,19 @@ if (deckSaveErrorsRef.current.length > 0) {
             background: "#FFFFFF",
           }}
         >
-          <div style={{ fontSize: "13px", fontWeight: 700, marginBottom: "10px" }}>
+          <div style={{ fontSize: "13px", fontWeight: 700, marginBottom: "10px" }}>学習スタイル</div>
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(2,minmax(0,1fr))", gap: 8 }}>
+            {([{value:false,label:"通常カード"},{value:true,label:"🎮 4択クイズ"}] as const).map((item) => (
+              <button key={String(item.value)} type="button" onClick={() => setQuizMode(item.value)} style={{ padding: 11, borderRadius: 10, border: quizMode === item.value ? "2px solid #718675" : "1px solid #E5E5EA", background: quizMode === item.value ? "#F1F5F1" : "#FFFFFF", fontWeight: 700, cursor: "pointer" }}>{item.label}</button>
+            ))}
+          </div>
+          <div style={{ fontSize: "13px", fontWeight: 700, margin: "16px 0 10px" }}>出題方向</div>
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(2,minmax(0,1fr))", gap: 8 }}>
+            {([{value:"foreign-to-japanese",label:"外国語 → 日本語"},{value:"japanese-to-foreign",label:"日本語 → 外国語"}] as const).map((item) => (
+              <button key={item.value} type="button" onClick={() => setQuizDirection(item.value)} style={{ padding: 11, borderRadius: 10, border: quizDirection === item.value ? "2px solid #718675" : "1px solid #E5E5EA", background: quizDirection === item.value ? "#F1F5F1" : "#FFFFFF", fontWeight: 700, cursor: "pointer" }}>{item.label}</button>
+            ))}
+          </div>
+          <div style={{ fontSize: "13px", fontWeight: 700, margin: "18px 0 10px" }}>
             回答方式
           </div>
           <div style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: "8px" }}>
