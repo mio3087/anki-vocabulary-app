@@ -354,6 +354,7 @@ export default function Page() {
   const finishStudyRef = useRef<() => Promise<void>>(async () => {});
   const deckSaveQueueRef = useRef<Promise<void>>(Promise.resolve());
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const quizFeedbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const imageInputRef = useRef<HTMLInputElement | null>(null);
   const cameraInputRef = useRef<HTMLInputElement | null>(null);
@@ -378,6 +379,7 @@ export default function Page() {
   const [answerMode, setAnswerMode] = useState<"2" | "4">("2");
   const [quizMode, setQuizMode] = useState(false);
   const [quizDirection, setQuizDirection] = useState<"foreign-to-japanese" | "japanese-to-foreign">("foreign-to-japanese");
+  const [quizFeedback, setQuizFeedback] = useState<{ cardId: string; selected: string; correct: boolean } | null>(null);
   const [studyStatusFilter, setStudyStatusFilter] = useState<
     "all" | "unlearned" | "weak" | "vague" | "mistakes"
   >("all");
@@ -1536,6 +1538,11 @@ export default function Page() {
       return;
     }
     answerLockRef.current = false;
+    setQuizFeedback(null);
+    if (quizFeedbackTimerRef.current) {
+      clearTimeout(quizFeedbackTimerRef.current);
+      quizFeedbackTimerRef.current = null;
+    }
 
     const deck = decks.find((item) => item.name === currentDeck);
 
@@ -2001,6 +2008,11 @@ if (deckSaveErrorsRef.current.length > 0) {
     if (!currentCard) return;
 
     answerLockRef.current = true;
+    setQuizFeedback(null);
+    if (quizFeedbackTimerRef.current) {
+      clearTimeout(quizFeedbackTimerRef.current);
+      quizFeedbackTimerRef.current = null;
+    }
 
     const analyticsNow=Date.now();
     if(analyticsClock.current.visible) analyticsClock.current.active+=Math.min(60,Math.max(0,(analyticsNow-analyticsClock.current.last)/1000));
@@ -2079,6 +2091,16 @@ if (deckSaveErrorsRef.current.length > 0) {
   };
 
   const currentCard = studyCards[studyIndex];
+
+  const handleQuitStudy = () => {
+    // 回答フィードバック表示中でも、終了ボタンを押したらタイマーを止めて終了処理へ進む。
+    if (quizFeedbackTimerRef.current) {
+      clearTimeout(quizFeedbackTimerRef.current);
+      quizFeedbackTimerRef.current = null;
+    }
+    setQuizFeedback(null);
+    void finishStudyRef.current();
+  };
 
   if (authReady && !authUser) {
     return (
@@ -2285,7 +2307,8 @@ if (deckSaveErrorsRef.current.length > 0) {
             }}
           >
             <button
-              onClick={finishStudy}
+              type="button"
+              onClick={handleQuitStudy}
               style={{
                 border: "none",
                 background: "#F2F2F7",
@@ -2497,12 +2520,44 @@ if (deckSaveErrorsRef.current.length > 0) {
               <div style={{ minHeight: 100, display: "grid", placeItems: "center", textAlign: "center", fontSize: 34, fontWeight: 800, lineHeight: 1.35, overflowWrap: "anywhere", padding: "16px 4px" }}>{quizPrompt || "（未登録）"}</div>
               {quizOptions.length < 4 && <p style={{ textAlign: "center", fontSize: 12, color: "#9A7A45" }}>このデッキには選択肢が{quizOptions.length}個あります。カードが増えると4択になります。</p>}
               <div style={{ display: "grid", gridTemplateColumns: "repeat(2,minmax(0,1fr))", gap: 10, marginTop: 8 }}>
-                {quizOptions.map((optionText, index) => (
-                  <button key={`${currentCard.id}-${optionText}`} type="button" disabled={answerLockRef.current || quickPaused} onClick={() => answerCard(optionText === quizCorrectAnswer, optionText === quizCorrectAnswer ? "learned" : "weak", optionText === quizCorrectAnswer ? 5 : 1)} style={{ minHeight: 76, padding: "14px 10px", borderRadius: 13, border: "1px solid #DCE5DC", background: "#FFFFFF", color: "#26352A", fontSize: 16, fontWeight: 700, cursor: "pointer", overflowWrap: "anywhere", boxShadow: "0 2px 7px rgba(30,60,40,.05)" }}>
-                    <span style={{ display: "block", fontSize: 10, color: "#9AA69B", marginBottom: 6 }}>OPTION {index + 1}</span>{optionText}
-                  </button>
-                ))}
+                {quizOptions.map((optionText, index) => {
+                  const feedbackActive = quizFeedback?.cardId === currentCard.id;
+                  const isCorrectOption = optionText === quizCorrectAnswer;
+                  const showCorrect = feedbackActive && isCorrectOption;
+                  const showWrong = feedbackActive && isSelected && !quizFeedback.correct;
+                  const optionBackground = showCorrect ? "#DCFCE7" : showWrong ? "#FEE2E2" : "#FFFFFF";
+                  const optionBorder = showCorrect ? "2px solid #16A34A" : showWrong ? "2px solid #DC2626" : "1px solid #DCE5DC";
+                  const optionColor = showCorrect ? "#166534" : showWrong ? "#991B1B" : "#26352A";
+                  return (
+                    <button
+                      key={`${currentCard.id}-${optionText}`}
+                      type="button"
+                      disabled={!!feedbackActive || answerLockRef.current || quickPaused}
+                      onClick={() => {
+                        if (feedbackActive || answerLockRef.current || quickPaused) return;
+                        const isCorrect = optionText === quizCorrectAnswer;
+                        setQuizFeedback({ cardId: currentCard.id, selected: optionText, correct: isCorrect });
+                        quizFeedbackTimerRef.current = setTimeout(() => {
+                          quizFeedbackTimerRef.current = null;
+                          setQuizFeedback(null);
+                          answerCard(isCorrect, isCorrect ? "learned" : "weak", isCorrect ? 5 : 1);
+                        }, 700);
+                      }}
+                      style={{ minHeight: 76, padding: "14px 10px", borderRadius: 13, border: optionBorder, background: optionBackground, color: optionColor, fontSize: 16, fontWeight: 700, cursor: feedbackActive || quickPaused ? "default" : "pointer", overflowWrap: "anywhere", boxShadow: showCorrect ? "0 0 0 2px rgba(22,163,74,.12)" : showWrong ? "0 0 0 2px rgba(220,38,38,.12)" : "0 2px 7px rgba(30,60,40,.05)", transition: "background .15s ease, border .15s ease, color .15s ease" }}
+                    >
+                      <span style={{ display: "block", fontSize: 10, color: showCorrect ? "#15803D" : showWrong ? "#B91C1C" : "#9AA69B", marginBottom: 6 }}>OPTION {index + 1}</span>
+                      {optionText}
+                      {showCorrect && <span aria-label="正解" style={{ display: "block", marginTop: 6, fontSize: 12, fontWeight: 800 }}>✓ 正解</span>}
+                      {showWrong && <span aria-label="不正解" style={{ display: "block", marginTop: 6, fontSize: 12, fontWeight: 800 }}>✕ 不正解</span>}
+                    </button>
+                  );
+                })}
               </div>
+              {quizFeedback?.cardId === currentCard.id && (
+                <div role="status" aria-live="polite" style={{ textAlign: "center", marginTop: 12, padding: "10px 12px", borderRadius: 10, background: quizFeedback.correct ? "#DCFCE7" : "#FEE2E2", color: quizFeedback.correct ? "#166534" : "#991B1B", fontWeight: 800, fontSize: 14 }}>
+                  {quizFeedback.correct ? "✓ 正解！" : `✕ 不正解。正解は「${quizCorrectAnswer}」です`}
+                </div>
+              )}
               <div style={{ textAlign: "center", fontSize: 11, color: "#8E8E93", marginTop: 14 }}>正解は5日後に復習 · 不正解は翌日復習</div>
             </section>
           )}
@@ -3434,7 +3489,7 @@ if (deckSaveErrorsRef.current.length > 0) {
         <summary data-observe="Learning Observatory" style={{cursor:"pointer",fontWeight:600,fontSize:15,color:"#51458B"}}>◉ Learning Observatory</summary>
       <LearningTimeAnalytics decks={decks} records={studyRecords} mode={timeMode} setMode={setTimeMode} period={timePeriod} setPeriod={setTimePeriod} mistakes={d=>getMistakeCards(d,"all").length} openDeck={(d,weak)=>{autoStartRef.current=true;setCurrentDeck(d.name);setSpeechLanguage(d.language);setStudyStatusFilter(weak?"mistakes":"all");setDeckOpen(true);}} />
       </details>
-      {authUser && <CognitiveAnalytics key={authUser.uid} uid={authUser.uid} revision={cognitive.revision} errors={cognitive.errors} retry={cognitive.retry} records={studyRecords} catalog={decks.map(d=>({name:d.name,language:d.language}))} />}
+      {authUser && <CognitiveAnalytics key={authUser.uid} uid={authUser.uid} errors={cognitive.errors} retry={cognitive.retry} records={studyRecords} catalog={decks.map(d=>({name:d.name,language:d.language}))} />}
       {/* 重複チェック・自動一括削除モーダル */}
       {duplicateDeck && (
         <div

@@ -1,144 +1,114 @@
-"use client";
-import { useEffect, useMemo, useState, useRef } from "react";
-import { db } from "@/lib/firebase";
-import { collection, onSnapshot } from "firebase/firestore";
-import Link from "next/link";
+Anki Cognitive Analytics 高速化パッチ
+====================================
 
-type CardData = { id: string; front: string; pinyin: string; japanese: string; example: string; exampleJapanese: string; lastReviewedAt?: number; lastResult?: string; reviewCount?: number };
-export type AnswerEvent = { id: string; uid: string; sessionId: string; deck: string; language: string; mode: string; scope: string; direction: "foreign-to-japanese"; format: string; cardId: string; version: string; front: string; at: number; order: number; correct: boolean; rating: string | null; priorAt: number | null; priorResult: string | null; priorCount: number | null; revealMs: number | null; responseMs: number | null; audioRequested: boolean; schemaVersion: 1 };
-type Activity = { id: string; uid: string; at: number; feature: string; kind: string; sessionId?: string; language?: string; deck?: string; mode?: string; answered?: number; correct?: number; target?: number; outcome?: string; visitId?:string; elapsedMs?:number; deckElapsedMs?:number; firstClick?:boolean };
-let opening: Promise<IDBDatabase> | null = null;
-function database() { if (!opening) opening = new Promise<IDBDatabase>((resolve,reject)=>{const req=indexedDB.open("anki-cognitive-v1",1);req.onupgradeneeded=()=>{for(const name of ["answers","activities"]){const s=req.result.createObjectStore(name,{keyPath:"id"});s.createIndex("uid","uid");}};req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error);req.onblocked=()=>reject(new Error("データベースが開けません"));}).catch(e=>{opening=null;throw e;}); return opening; }
-async function put(store:string, value: AnswerEvent|Activity){const db=await database();await new Promise<void>((resolve,reject)=>{const tx=db.transaction(store,"readwrite");tx.objectStore(store).put(value);tx.oncomplete=()=>resolve();tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error);});}
-async function getAll<T>(store:string,uid:string){const db=await database();return new Promise<T[]>((resolve,reject)=>{const req=db.transaction(store).objectStore(store).index("uid").getAll(uid);req.onsuccess=()=>resolve(req.result as T[]);req.onerror=()=>reject(req.error);});}
-function version(c:CardData){return JSON.stringify([c.front,c.pinyin,c.japanese,c.example,c.exampleJapanese]);}
-export function useCognitiveRecorder(uid:string|null){
- const clock=useRef<{key:string;start:number;reveal:number|null;invalid:boolean;audio:boolean}|null>(null);
- const pending=useRef(new Map<string,{store:string;value:AnswerEvent|Activity}>());
- const [errors,setErrors]=useState(0); const [revision,setRevision]=useState(0);
- const save=(store:string,value:AnswerEvent|Activity)=>{const key=store+value.id;pending.current.set(key,{store,value});void put(store,value).then(()=>{if(pending.current.get(key)?.value===value)pending.current.delete(key);setErrors(pending.current.size);setRevision(x=>x+1);}).catch(()=>setErrors(pending.current.size));};
- const retry=()=>{for(const {store,value} of pending.current.values()) if(value.uid===uid)save(store,value);};
- useEffect(()=>{const hidden=()=>{if(clock.current)clock.current.invalid=true;};document.addEventListener("visibilitychange",hidden);window.addEventListener("blur",hidden);return()=>{document.removeEventListener("visibilitychange",hidden);window.removeEventListener("blur",hidden);};},[]);
- const begin=(card:CardData)=>{const key=card.id+version(card);if(clock.current?.key!==key)clock.current={key,start:performance.now(),reveal:null,invalid:document.hidden,audio:false};};
- const reset=()=>{clock.current=null;};
- const invalidate=()=>{if(clock.current)clock.current.invalid=true;};
- const reveal=()=>{if(clock.current&&clock.current.reveal===null)clock.current.reveal=performance.now();};
- const audio=()=>{if(clock.current)clock.current.audio=true;};
- const activity=(value:Omit<Activity,"uid"|"at">)=>{if(uid)save("activities",{...value,uid,at:Date.now()});};
- const answer=(card:CardData, meta:{sessionId:string;deck:string;language:string;mode:string;scope:string;format:string;order:number;correct:boolean;rating:string|null})=>{
-  if(!uid)return;const c=clock.current;const valid=c&&!c.invalid&&!document.hidden&&c.key===card.id+version(card);const now=performance.now();
-  save("answers",{...meta,id:`${meta.sessionId}:${meta.order}`,uid,cardId:card.id,version:version(card),front:card.front,at:Date.now(),direction:"foreign-to-japanese" as const,priorAt:card.lastReviewedAt||null,priorResult:card.lastResult||null,priorCount:card.reviewCount??null,revealMs:valid&&c.reveal!==null?Math.round(c.reveal-c.start):null,responseMs:valid?Math.round(now-c.start):null,audioRequested:c?.audio??false,schemaVersion:1 as const});clock.current=null;
- };
- return {begin,reset,invalidate,reveal,audio,activity,answer,errors,revision,retry};
-}
-const median=(values:number[])=>{if(!values.length)return null;const a=[...values].sort((x,y)=>x-y);return (a[Math.floor((a.length-1)/2)]+a[Math.floor(a.length/2)])/2;};
-const pct=(n:number,d:number)=>d?`${(100*n/d).toFixed(1)}%`:"未計測";
-const sec=(n:number|null)=>n===null?"未計測":`${(n/1000).toFixed(2)}秒`;
-const key=(x:AnswerEvent)=>JSON.stringify([x.deck,x.cardId,x.version]);
-const group=<T,>(rows:T[],fn:(x:T)=>string)=>{const m=new Map<string,T[]>();for(const x of rows){const k=fn(x);const a=m.get(k)||[];a.push(x);m.set(k,a);}return m;};
-const panel:React.CSSProperties={border:"1px solid #E4E3EF",borderRadius:14,padding:16,background:"#FFFFFF",lineHeight:1.8,minWidth:0};
-const button:React.CSSProperties={border:"1px solid #D9D7E7",borderRadius:9,padding:"9px 13px",background:"#fff",color:"#51458B",cursor:"pointer"};
-type SessionRecord = {id:string;date:string;time?:string;startedAt?:number;deckName:string;answered:number;correct:number;incorrect:number;duration:number;analyticsMode?:string;analyticsScope?:string;activeAnswerSeconds?:number};
-function IntegratedDiscovery({records,activities,catalog,lang,deck,mode,days}:{records:SessionRecord[];activities:Activity[];catalog:{name:string;language:string}[];lang:string;deck:string;mode:string;days:string}) {
- const now=Date.now(), day=86400000;
- const starts=new Map(activities.filter(x=>x.kind==="start"&&x.sessionId).map(x=>[x.sessionId!,x]));
- const valid=records.filter(r=>Number.isFinite(r.answered)&&r.answered>0&&Number.isFinite(r.correct)&&r.correct>=0&&r.correct<=r.answered&&Number.isFinite(r.duration)&&r.duration>=0);
- const data=valid.map(r=>{const s=starts.get(r.id);const dateOnly=!r.startedAt&&!r.time;const at=r.startedAt||Date.parse(r.date+(r.time?"T"+r.time:"T12:00:00"));return {...r,at,dateOnly,language:s?.language||catalog.find(d=>d.name===r.deckName)?.language||"不明",mode:s?.mode||(r.analyticsMode==="normal"?"normal":r.analyticsMode==="quick"?"quick-unknown":"unknown"),scope:r.analyticsScope||"unknown",latency:s?.elapsedMs,deckLatency:s?.deckElapsedMs};}).filter(r=>(!lang||r.language===lang)&&(!deck||r.deckName===deck)&&(!mode||r.mode===mode)&&(days==="all"||Number.isFinite(r.at)&&r.at>=now-Number(days)*day)).sort((a,b)=>a.at-b.at);
- type R=typeof data[number];
- const summarize=(a:R[])=>{const n=a.reduce((s,r)=>s+r.answered,0),c=a.reduce((s,r)=>s+r.correct,0),t=a.reduce((s,r)=>s+r.duration,0);const timed=a.filter(r=>r.duration>0);const seconds=timed.reduce((s,r)=>s+r.duration,0);return {n,c,t,rate:n?100*c/n:null,speed:seconds?60*timed.reduce((s,r)=>s+r.answered,0)/seconds:null,productive:seconds?60*timed.reduce((s,r)=>s+r.correct,0)/seconds:null};};
- const f=(n:number|null,d=1)=>n===null?"未計測":n.toFixed(d);const all=summarize(data);
- const metric=(a:R[])=>{const m=summarize(a);return `${a.length}回・${m.n}回答・正答率 ${f(m.rate)}%・正解/分 ${f(m.productive)}`;};
- const groups=group(data,r=>r.deckName+" / "+r.mode+" / "+r.scope);
- const compare=[...groups.entries()].flatMap(([name,a])=>{if(a.length<6||a.some(r=>!Number.isFinite(r.at)))return [];const half=Math.floor(a.length/2);const before=a.slice(0,half),after=a.slice(-half);const b=summarize(before),c=summarize(after);if(b.n<30||c.n<30)return [];return [{name,before,after,b,c,delta:c.rate!-b.rate!}];});
- const rebounds=[...group(data.filter(r=>Number.isFinite(r.at)&&!r.dateOnly),r=>r.deckName).values()].flatMap(a=>a.slice(0,-1).flatMap((r,i)=>{const next=a[i+1];return r.answered>=10&&r.correct/r.answered<0.5&&next.at>r.at?[{r,next,gap:(next.at-r.at)/day}]:[];}));
- const linked=data.filter(r=>typeof r.latency==="number"&&Number.isFinite(r.latency)&&r.latency!>=0);
- const paired=[...group(linked,r=>r.deckName+" / "+r.mode+" / "+r.scope).entries()].flatMap(([name,a])=>{if(a.length<8)return [];const sorted=[...a].sort((x,y)=>x.latency!-y.latency!);const k=Math.floor(sorted.length/2);const fast=sorted.slice(0,k),slow=sorted.slice(-k);if(fast[k-1].latency===slow[0].latency)return [];return [{name,fast,slow,fastMs:median(fast.map(r=>r.latency!)),slowMs:median(slow.map(r=>r.latency!))}];});
- const hours=[{name:"朝 5–11時",lo:5,hi:12},{name:"昼 12–17時",lo:12,hi:18},{name:"夜 18–23時",lo:18,hi:24},{name:"深夜 0–4時",lo:0,hi:5}].map(h=>({...h,rows:data.filter(r=>!!r.startedAt&&new Date(r.startedAt).getHours()>=h.lo&&new Date(r.startedAt).getHours()<h.hi)}));
- const streaks=[...group(data.filter(r=>Number.isFinite(r.at)&&!r.dateOnly),r=>r.deckName).entries()].map(([name,a])=>({name,n:a.filter((r,i)=>i>0&&r.at-a[i-1].at>0&&r.at-a[i-1].at<=15*60000).length})).filter(x=>x.n>0).sort((a,b)=>b.n-a.n);
- const recent=data.filter(r=>r.at>=now-7*day),prior=data.filter(r=>r.at>=now-14*day&&r.at<now-7*day);
- return <section style={{...panel,display:"grid",gap:14}}><header><small style={{color:"#6555AE",letterSpacing:".12em"}}>INTEGRATED DISCOVERY</small><h3 style={{margin:"5px 0"}}>学習と行動の統合研究室</h3><p>Firebaseの学習記録と、この端末の操作履歴をセッションIDで照合。回答数は二重加算しません。</p></header><div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(115px,1fr))",gap:10}}>{[["学習回数",data.length],["回答数",all.n],["正答率",f(all.rate)+"%"],["学習時間",f(all.t/60)+"分"],["正解/分",f(all.productive)],["開始時間の照合",`${linked.length}/${data.length}回`]].map(([k,v])=><div key={k} style={{...panel,background:"#F5F3FA"}}><small>{k}</small><div style={{fontSize:22,fontWeight:700,color:"#51458B"}}>{v}</div></div>)}</div>
- <div style={panel}><strong>01 · 自覚しにくい成長（INFJ視点）</strong><p>同一デッキ・モード・範囲の前半と後半を比較（各3回・30回答以上）。</p>{compare.length?compare.map(x=><div key={x.name} style={{marginBottom:12}}><b>{x.name}</b><div>前半：{metric(x.before)}</div><div>後半：{metric(x.after)}</div><div>正答率差 {x.delta>=0?"+":""}{f(x.delta)}ポイント。{x.delta>=5?"改善候補：反復によって取り出しやすくなった可能性。":x.delta<=-5?"低下候補：範囲や難易度の変化を確認。":"大きな差は確認できません。"}</div></div>):"比較に必要なデータを収集中。"}<small>同じデッキでもカード構成や出題順は変わるため、能力変化の確定ではありません。</small></div>
- <div style={panel}><strong>02 · 行動の摩擦と成果（ESTP・ISTP視点）</strong><p>開始までの時間が短い回と長い回を同じ条件内で比較（各4回以上）。</p>{paired.length?paired.map(x=><div key={x.name} style={{marginBottom:12}}><b>{x.name}</b><div>短い群：{f(x.fastMs===null?null:x.fastMs/1000)}秒 · {metric(x.fast)}</div><div>長い群：{f(x.slowMs===null?null:x.slowMs/1000)}秒 · {metric(x.slow)}</div><small>開始の速さと学習成果の関係を検証する候補。因果関係は不明。</small></div>):"セッションIDが一致する開始記録を収集中。"}</div>
- <div style={panel}><strong>03 · 苦手への再接近（ISTJ視点）</strong><p>正答率50%未満・10回答以上の回の後、同じデッキに戻った記録：{rebounds.length}件（24時間以内 {rebounds.filter(x=>x.gap<=1).length}件）。</p>{rebounds.slice(-8).reverse().map(x=><div key={x.r.id}>{x.r.deckName}：{f(100*x.r.correct/x.r.answered)}% → {f(100*x.next.correct/x.next.answered)}% · {f(x.gap*24)}時間後</div>)}<small>再接近は観測事実。忍耐力や苦手意識の強さを直接測ったものではありません。条件の異なる回も含みます。</small></div>
- <div style={panel}><strong>04 · 学習の勢い（ESFP・ESTP視点）</strong><p>同一デッキの開始時刻が15分以内に続いた回数（終了時刻ではなく開始間隔）。</p>{streaks.length?streaks.map(x=><div key={x.name}>{x.name}：{x.n}回</div>):"該当記録なし"}<p>直近7日：{metric(recent)} ／ その前7日：{metric(prior)}</p><small>期間フィルターを30日または全期間にすると両期間を比較できます。</small></div>
- <div style={panel}><strong>05 · 時間帯と成果（INTP視点）</strong>{hours.map(h=><div key={h.name}>{h.name}：{metric(h.rows)}{h.rows.length<5?" · 少数/未計測":""}</div>)}<small>開始時刻が明示された記録のみ。端末の現地時刻で集計。言語・難易度が異なるため最適時間とは断定しません。</small></div>
- <div style={panel}><strong>06 · 次の認知実験</strong><p>{paired.length?"同じデッキ・同じ範囲で、開始前の操作を減らした日と通常の日を交互に記録し、正解/分と翌日の再正解率を比較する。":compare.length?"同じデッキで翌日再テストし、短期の正答率向上が保持されるか確認する。":"同じデッキ・範囲を複数日学習し、開始時間・正答率・回答速度の組み合わせを蓄積する。"}</p><small>Ni・Se・Ti・Feなどは直接測定できません。ここでのMBTIは観察を整理する視点であり、診断ではありません。</small></div></section>;
-}
+目的
+----
+回答・操作ログの収集機能は維持しながら、各保存成功のたびに親コンポーネントを再描画し、分析用IndexedDBデータを全件再取得する構造を解消します。
 
+変更1：useCognitiveRecorder の revision 更新を廃止
+--------------------------------------------------
+元のコード：
 
-type ExamScore = {name:string;score:string;max:string};
-type ExamEntry = {id:string;exam:string;language:string;level:string;date:string;result:string;score:string;max:string;sections:ExamScore[]};
-const examText=(v:unknown)=>typeof v==="string"?v.trim():typeof v==="number"?String(v):"";
-const examKey=(v:string)=>v.normalize("NFKC").toLowerCase().replace(/\s+/g,"");
-function examLanguage(v:string){const k=examKey(v);const aliases:Record<string,string>={"中国語":"zh","中国語（簡体字）":"zh","中国語（繁体字）":"zh","台湾華語":"zh","zh-cn":"zh","zh-tw":"zh","ドイツ語":"de","スペイン語":"es","フランス語":"fr","イタリア語":"it","韓国語":"ko","日本語":"ja","英語":"en","オランダ語":"nl"};return aliases[k]??k.split("-")[0];}
-function examDate(s:string){if(!/^\d{4}-\d{2}-\d{2}$/.test(s))return null;const t=Date.parse(s+"T00:00:00Z");return Number.isFinite(t)&&new Date(t).toISOString().slice(0,10)===s?t:null;}
-function examRate(s:string,m:string){if(!s||!m)return null;const a=Number(s),b=Number(m);return Number.isFinite(a)&&Number.isFinite(b)&&b>0&&a>=0&&a<=b?100*a/b:null;}
-function examSpan(a:string,b:string){const x=examDate(a),y=examDate(b);if(x===null||y===null)return "期間不明";const days=Math.round((y-x)/86400000);return `${days}日（約${(days/365.2425).toFixed(1)}年）`;}
-function ExamDiscovery({uid,records,catalog}:{uid:string;records:SessionRecord[];catalog:{name:string;language:string}[]}){
- const [state,setState]=useState<{uid:string;rows:ExamEntry[];error:string;loading:boolean}>({uid:"",rows:[],error:"",loading:true});
- const [filter,setFilter]=useState("");
- useEffect(()=>{setState({uid,rows:[],error:"",loading:true});if(!uid)return;return onSnapshot(collection(db,"users",uid,"examRecords"),snap=>{const rows=snap.docs.map(d=>{const r=d.data();return {id:d.id,exam:examText(r.exam),language:examText(r.language),level:examText(r.level),date:examText(r.date),result:examText(r.result),score:examText(r.score),max:examText(r.max),sections:Array.isArray(r.sections)?r.sections.map((x:Partial<ExamScore>|null)=>({name:examText(x?.name),score:examText(x?.score),max:examText(x?.max)})):[]};});setState({uid,rows,error:"",loading:false});},e=>setState({uid,rows:[],error:e.message,loading:false}));},[uid]);
- const all=state.uid===uid?state.rows:[];
- const languages=[...new Set(all.map(r=>r.language).filter(Boolean))].sort();
- const selected=all.filter(r=>!filter||r.language===filter);
- const dated=selected.filter(r=>examDate(r.date)!==null).sort((a,b)=>a.date.localeCompare(b.date));
- const same=[...group(dated.filter(r=>r.exam&&r.level),r=>JSON.stringify([examLanguage(r.language),examKey(r.exam),examKey(r.level)])).values()];
- const family=[...group(dated.filter(r=>r.exam),r=>JSON.stringify([examLanguage(r.language),examKey(r.exam)])).values()];
- const delta=(n:number)=>`${n>=0?"+":""}${n.toFixed(1)}ポイント`;
- const interval=(a:ExamEntry,b:ExamEntry)=>{const language=examLanguage(b.language);const start=examDate(a.date),end=examDate(b.date);if(!language||start===null||end===null)return [];return records.filter(r=>{const date=examDate(r.date);const l=catalog.find(d=>d.name===r.deckName)?.language;return date!==null&&date>start&&date<end&&!!l&&examLanguage(l)===language&&Number.isFinite(r.answered)&&r.answered>0&&Number.isFinite(r.correct)&&r.correct>=0&&r.correct<=r.answered&&Number.isFinite(r.duration)&&r.duration>=0;});};
- const comparison=(a:ExamEntry,b:ExamEntry)=>{const x=examRate(a.score,a.max),y=examRate(b.score,b.max);const study=interval(a,b);return <div key={a.id+":"+b.id} style={{borderTop:"1px solid #E4E3EF",padding:"12px 0"}}><b>{a.exam} {a.level} · {examSpan(a.date,b.date)}</b><div>{a.date}：{a.result} {a.score&&`${a.score}/${a.max||"?"}`} → {b.date}：{b.result} {b.score&&`${b.score}/${b.max||"?"}`}</div>{x!==null&&y!==null&&<strong style={{color:"#51458B"}}>得点率 {x.toFixed(1)}% → {y.toFixed(1)}%（{delta(y-x)}）</strong>}{x!==null&&y!==null&&Number(a.max)===Number(b.max)&&<div>素点差：{Number(b.score)-Number(a.score)>0?"+":""}{Number(b.score)-Number(a.score)}点</div>}{a.sections.map(s=>{const matches=b.sections.filter(z=>examKey(z.name)===examKey(s.name));const t=matches.length===1?matches[0]:null;const p=examRate(s.score,s.max),q=t?examRate(t.score,t.max):null;return p!==null&&q!==null?<div key={s.name}>{s.name}：{p.toFixed(1)}% → {q.toFixed(1)}%（{delta(q-p)}）</div>:null;})}<small>{study.length?`受験日の間のAnki記録：${study.length}回・${study.reduce((n,r)=>n+r.answered,0).toLocaleString()}回答・${(study.reduce((n,r)=>n+r.duration,0)/60).toFixed(1)}分` : "受験日の間に照合できるAnki記録なし"}</small></div>;};
- const recoveries=same.flatMap(a=>{let failed:ExamEntry|undefined;const pairs:{a:ExamEntry;b:ExamEntry}[]=[];for(const b of a){if(b.result==="不合格")failed=b;else if(b.result==="合格"&&failed&&failed.date<b.date){pairs.push({a:failed,b});failed=undefined;}}return pairs;});
- return <section style={{...panel,display:"grid",gap:14}}><header><small style={{color:"#6555AE",letterSpacing:".12em"}}>EXAM GROWTH OBSERVATORY</small><h3 style={{margin:"5px 0"}}>試験結果から発見する長期成長</h3><p>合格・不合格通知の実測データを、学習記録と並べて観測します。</p><Link href="/exam" style={{...button,display:"inline-block",textDecoration:"none"}} data-observe="試験・資格研究室">試験結果を登録・編集 →</Link></header>{state.uid!==uid||state.loading?<p>試験記録を読み込み中…</p>:state.error?<p role="alert">試験記録の読み込み失敗：{state.error}</p>:<><label>試験の言語（独立フィルター）<select style={{...button,width:"100%"}} value={filter} onChange={e=>setFilter(e.target.value)}><option value="">全言語</option>{languages.map(l=><option key={l}>{l}</option>)}</select></label><div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(100px,1fr))",gap:10}}>{[["受験記録",selected.length],["合格",selected.filter(r=>r.result==="合格").length],["不合格",selected.filter(r=>r.result==="不合格").length],["合否不明",selected.filter(r=>r.result!=="合格"&&r.result!=="不合格").length]].map(([k,v])=><div key={k} style={{...panel,background:"#F5F3FA"}}><small>{k}</small><div style={{fontSize:24,fontWeight:700,color:"#51458B"}}>{v}</div></div>)}</div>{!selected.length?<p>試験記録を登録すると分析が始まります。</p>:<><div style={panel}><strong>01 · 同一試験・同一級の成績変化</strong><p>最初と最新、および連続する受験を比較します。</p>{same.filter(a=>a.length>1&&a[0].date<a[a.length-1].date).length?same.filter(a=>a.length>1&&a[0].date<a[a.length-1].date).map(a=><div key={a[0].id}>{comparison(a[0],a[a.length-1])}{a.length>2&&<details><summary>受験ごとの変化</summary>{a.slice(1).map((b,i)=>a[i].date<b.date?comparison(a[i],b):null)}</details>}</div>):<p>同一試験・同一級で日付の異なる2件以上が必要です。</p>}</div><div style={panel}><strong>02 · 級の変化と到達期間</strong>{family.map(a=><div key={a[0].id} style={{padding:"10px 0"}}><b>{a[0].exam}</b>{a.map(r=><div key={r.id}>{r.date} · {r.level||"級不明"} · {r.result}</div>)}{a.length>1&&<small>最初から最新まで：{examSpan(a[0].date,a[a.length-1].date)}</small>}</div>)}<small>異なる級・試験の得点率を能力の上昇幅として扱いません。</small></div><div style={panel}><strong>03 · 不合格から合格まで</strong>{recoveries.length?recoveries.map(({a,b})=>comparison(a,b)):<p>同一試験・同一級の不合格後の合格記録を収集中。</p>}</div><div style={panel}><strong>04 · 年別の到達実績</strong>{[...group(dated,r=>r.date.slice(0,4)).entries()].map(([year,a])=><div key={year} style={{padding:"8px 0"}}><b>{year}年</b> · {a.length}件 / 合格 {a.filter(r=>r.result==="合格").length}件<div>{a.filter(r=>r.result==="合格").map(r=>`${r.exam} ${r.level}`).join("、")||"合格記録なし"}</div></div>)}</div><div style={panel}><strong>05 · 言語別の長期記録</strong>{[...group(dated.filter(r=>r.language),r=>examLanguage(r.language)).values()].map(a=><div key={a[0].id} style={{padding:"8px 0"}}><b>{a[0].language}</b><div>{a[0].date} {a[0].exam} {a[0].level}（{a[0].result}） → {a[a.length-1].date} {a[a.length-1].exam} {a[a.length-1].level}（{a[a.length-1].result}）</div>{a.length>1&&<small>観測期間：{examSpan(a[0].date,a[a.length-1].date)}</small>}</div>)}</div><small>日付不明・無効の記録 {selected.length-dated.length}件は時系列から除外。得点率は満点が明示された場合のみ計算。同じ試験でも方式変更等で比較できない場合があります。学習量は現在のデッキ言語と受験日（両端を除く）で照合し、中国語・台湾華語は同一言語群として集計します。未保存・削除済み履歴やアプリ外学習は含まず、成績変化の原因は断定しません。</small></>}</>}</section>;
-}
+const [errors,setErrors]=useState(0); const [revision,setRevision]=useState(0);
+const save=(store:string,value: AnswerEvent|Activity)=>{const key=store+value.id;pending.current.set(key,{store,value});void put(store,value).then(()=>{if(pending.current.get(key)?.value===value)pending.current.delete(key);setErrors(pending.current.size);setRevision(x=>x+1);}).catch(()=>setErrors(pending.current.size));};
 
+次のコードに置き換え：
+
+const [errors,setErrors]=useState(0);
+const save=(store:string,value: AnswerEvent|Activity)=>{
+  const key=store+value.id;
+  pending.current.set(key,{store,value});
+  void put(store,value)
+    .then(()=>{
+      if(pending.current.get(key)?.value===value) pending.current.delete(key);
+      setErrors(current=>current===pending.current.size?current:pending.current.size);
+    })
+    .catch(()=>setErrors(current=>current===pending.current.size?current:pending.current.size));
+};
+
+さらに return の末尾を変更：
+
+元：
+return {begin,reset,invalidate,reveal,audio,activity,answer,errors,revision,retry};
+
+変更後：
+return {begin,reset,invalidate,reveal,audio,activity,answer,errors,retry};
+
+変更2：CognitiveAnalytics の revision prop を削除
+--------------------------------------------------
+元：
 export function CognitiveAnalytics({uid,revision,errors,retry,catalog=[],records=[]}:{uid:string;revision:number;errors:number;retry:()=>void;catalog?:{name:string;language:string}[];records?:SessionRecord[]}){
- const [open,setOpen]=useState(false);const [rows,setRows]=useState<AnswerEvent[]>([]);const [activities,setActivities]=useState<Activity[]>([]);const [error,setError]=useState("");const [loading,setLoading]=useState(false);const [lang,setLang]=useState("");const [deck,setDeck]=useState("");const [mode,setMode]=useState("");const [days,setDays]=useState("all");const [only,setOnly]=useState(false);
- useEffect(()=>{if(!open)return;let alive=true;setLoading(true);setError("");Promise.all([getAll<AnswerEvent>("answers",uid),getAll<Activity>("activities",uid)]).then(([a,b])=>{if(alive){setRows(a);setActivities(b);}}).catch(e=>{if(alive)setError(String(e));}).finally(()=>{if(alive)setLoading(false);});return()=>{alive=false;};},[uid,revision,open]);
- const filtered=useMemo(()=>rows.filter(r=>(!lang||r.language===lang)&&(!deck||r.deck===deck)&&(!mode||r.mode===mode)&&(days==="all"||r.at>=Date.now()-Number(days)*86400000)).sort((a,b)=>a.at-b.at),[rows,lang,deck,mode,days]);
- const cards=group(filtered,key);const correct=filtered.filter(x=>x.correct);const times=correct.flatMap(x=>x.revealMs===null?[]:[x.revealMs]);
- const improved=[...cards.values()].filter(a=>!a[0].correct&&a[a.length-1].correct&&a.length>1);const weak=[...cards.values()].map(a=>({name:a[0].front,deck:a[0].deck,n:a.length,bad:a.filter(x=>!x.correct).length})).filter(x=>x.bad>=2).sort((a,b)=>b.bad-a.bad);
- const gaps=[{name:"1日未満",lo:0,hi:1},{name:"1〜3日未満",lo:1,hi:3},{name:"3〜7日未満",lo:3,hi:7},{name:"7〜14日未満",lo:7,hi:14},{name:"14日以上",lo:14,hi:Infinity}].map(g=>{const a=filtered.filter(x=>x.priorAt!==null&&x.priorResult==="correct"&&(x.at-x.priorAt)/86400000>=g.lo&&(x.at-x.priorAt)/86400000<g.hi);return {...g,n:a.length,c:a.filter(x=>x.correct).length};});
- const modes=[...group(filtered,x=>x.mode)].map(([name,a])=>({name,n:a.length,c:a.filter(x=>x.correct).length,time:median(a.filter(x=>x.correct).flatMap(x=>x.revealMs===null?[]:[x.revealMs]))}));
- const speedChanges=[...cards.values()].map(a=>{const b=a.filter(x=>x.correct&&x.revealMs!==null);return {name:a[0].front,first:b[0]?.revealMs,last:b[b.length-1]?.revealMs,n:b.length,comparable:b.length>=2&&b[0].mode===b[b.length-1].mode&&b[0].format===b[b.length-1].format&&b[0].audioRequested===b[b.length-1].audioRequested};}).filter(x=>x.comparable&&x.first!==null&&x.last!==null&&x.first!==undefined&&x.last!==undefined&&x.last<x.first);
- const exportData=()=>{const blob=new Blob([JSON.stringify({schemaVersion:1,answers:rows,activities},null,2)],{type:"application/json"});const url=URL.createObjectURL(blob);const a=document.createElement("a");a.href=url;a.download="anki-cognitive-backup.json";a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);};
- const activityCounts=[...group(activities,x=>x.feature+" / "+x.kind)].map(([name,a])=>[name,a.length] as const);
- const selectStyle:React.CSSProperties={...button,width:"100%",minHeight:44,color:"#26324B",colorScheme:"light",appearance:"auto",fontSize:14};
- const sources=[...catalog,...records.map(r=>({name:r.deckName,language:catalog.find(d=>d.name===r.deckName)?.language||"不明"})),...rows.map(r=>({name:r.deck,language:r.language})),...activities.filter(a=>a.deck&&a.language).map(a=>({name:a.deck!,language:a.language!}))];
- const languages=[...new Set(sources.map(r=>r.language))].sort();
- const deckNames=[...new Set(sources.filter(r=>!lang||r.language===lang).map(r=>r.name))].sort();
- const modeNames=[...new Set(["50","unlimited","quick-unknown","unknown",...records.flatMap(r=>r.analyticsMode==="normal"?["normal"]:[]),...rows.map(r=>r.mode),...activities.flatMap(a=>a.mode?[a.mode]:[])])];
- const modeLabel=(m:string)=>(({"50":"50秒","100":"100秒（過去）",unlimited:"無制限",normal:"通常（過去）","quick-unknown":"Quick（詳細不明）",unknown:"旧履歴（モード不明）"} as Record<string,string>)[m]??m);
- const [behaviorDays,setBehaviorDays]=useState("all");
- const now=Date.now();const day=86400000;
- const behavior=activities.filter(a=>behaviorDays==="all"||a.at>=now-Number(behaviorDays)*day);
- const visits=behavior.filter(a=>a.kind==="visit");
- const starts=behavior.filter(a=>a.kind==="start"&&a.visitId);
- const clicks=behavior.filter(a=>a.kind==="click");
- const timesOf=(a:Activity[],field:"elapsedMs"|"deckElapsedMs")=>a.flatMap(x=>typeof x[field]==="number"&&Number.isFinite(x[field])&&x[field]!>=0?[x[field]!]:[]);
- const firstStarts=[...group(starts,a=>a.visitId!).values()].map(a=>[...a].sort((x,y)=>x.at-y.at)[0]);
- const firstTimes=timesOf(firstStarts,"elapsedMs"), deckTimes=timesOf(starts,"deckElapsedMs");
- const firstClicks=clicks.filter(a=>a.firstClick);
- const latest=activities.filter(a=>a.at>=now-7*day), previous=activities.filter(a=>a.at>=now-14*day&&a.at<now-7*day);
- const byButton=[...group(clicks,a=>a.feature)].map(([name,a])=>({name,count:a.length,visits:new Set(a.map(x=>x.visitId)).size,first:a.filter(x=>x.firstClick).length,time:median(timesOf(a,"elapsedMs")),recent:latest.filter(x=>x.kind==="click"&&x.feature===name),prior:previous.filter(x=>x.kind==="click"&&x.feature===name)})).sort((a,b)=>b.count-a.count);
- const duration=(ms:number|null)=>ms===null?"未計測":ms>=60000?`${Math.floor(Math.round(ms/1000)/60)}分${Math.round(ms/1000)%60}秒`:`${(ms/1000).toFixed(1)}秒`;
- const firstNames=[...group(firstClicks,a=>a.feature)].map(([name,a])=>({name,n:a.length})).sort((a,b)=>b.n-a.n);
- const knownButtons=["学習開始","モード：50秒","モード：無制限","苦手一覧","学習用CSV","分析用CSV","CSVインポート","単語追加","デッキを開く","重複チェック","Learning Observatory","Cognitive Analytics","試験・資格研究室","フォルダ作成","デッキ作成"];
- const observedNames=new Set(clicks.map(a=>a.feature));
- const recentVisits=latest.filter(a=>a.kind==="visit").length,priorVisits=previous.filter(a=>a.kind==="visit").length;
- const startVisitSet=new Set(starts.map(a=>a.visitId));
- const startVisitCount=visits.filter(a=>startVisitSet.has(a.visitId)).length;
 
- return <section style={{...panel,margin:"16px 0",color:"#26324B"}}><button style={{...button,width:"100%",textAlign:"left",fontWeight:700}} data-observe="Cognitive Analytics" onClick={()=>setOpen(!open)}>🔬 Cognitive Analytics — 個人記憶研究室 {open?"−":"＋"}</button>{errors>0&&<p role="alert">未完了の保存 {errors} 件。<button style={button} onClick={retry}>再保存</button></p>}{open&&<div style={{display:"grid",gap:16,marginTop:18}}><header><small style={{color:"#6555AE",letterSpacing:".12em"}}>PERSONAL MEMORY LAB</small><h2 style={{margin:"5px 0"}}>記憶の変化を観測する</h2><p>新規回答のみ・このブラウザ内に保存。既存の学習履歴やXPは別管理。端末間同期・復元は未実装です。</p></header>{error&&<p role="alert">読み込みエラー：{error}</p>}{loading&&<small>集計中…</small>}<div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(140px,1fr))",gap:10}}><select aria-label="言語" style={selectStyle} value={lang} onChange={e=>{setLang(e.target.value);setDeck("");}}><option value="">全言語</option>{languages.map(x=><option key={x} value={x}>{x}</option>)}</select><select aria-label="デッキ" style={selectStyle} value={deck} onChange={e=>setDeck(e.target.value)}><option value="">全デッキ</option>{deckNames.map(x=><option key={x} value={x}>{x}</option>)}</select><select aria-label="モード" style={selectStyle} value={mode} onChange={e=>setMode(e.target.value)}><option value="">全モード</option>{modeNames.map(x=><option key={x} value={x}>{modeLabel(x)}</option>)}</select><select aria-label="期間" style={selectStyle} value={days} onChange={e=>setDays(e.target.value)}><option value="all">全期間</option><option value="7">7日</option><option value="30">30日</option></select><button style={button} onClick={()=>setOnly(!only)}>{only?"通常分析へ":"達成だけを見る"}</button><button style={button} onClick={exportData}>JSON保存</button></div>{!filtered.length?<p>対象データはまだありません。いつもの学習を始めると自動で蓄積されます。</p>:<><div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(120px,1fr))",gap:10}}>{(only?[["正解した異なるカード",new Set(correct.map(key)).size],["誤答から正解へ",improved.length],["表示→開示が短縮",speedChanges.length]]:[["回答数",filtered.length],["異なるカード版",cards.size],["正答率（自己評価）",pct(correct.length,filtered.length)],["正解時の開示時間中央値",sec(median(times))]]).map(([label,value])=><div key={label} style={{...panel,background:"#F5F3FA"}}><small>{label}</small><div style={{fontSize:24,fontWeight:700,color:"#51458B"}}>{value}</div></div>)}</div><div style={panel}><strong>INFJ · 見えなかった変化</strong><p>初回誤答から最終正解へ変化したカード：{improved.length}件（長期定着とは別）</p>{improved.slice(0,12).map(a=><div key={key(a[0])}>{a[0].front} · {a.length}回観測</div>)}<p>同一カード・同一モード等で正解時の開示時間が短縮：{speedChanges.length}件</p>{speedChanges.slice(0,8).map((x,i)=><div key={i}>{x.name}：{sec(x.first??null)} → {sec(x.last??null)}</div>)}</div>{!only&&<><div style={panel}><strong>ESTP · モード別の反応</strong><p>開示時間は表示から答えを見るまで。純粋な想起時間ではありません。音声読み上げや操作を含みます。</p>{modes.map(x=><div key={x.name}>{x.name}：{pct(x.c,x.n)} · {x.n}回答 · 正解時開示中央値 {sec(x.time)}</div>)}</div><div style={panel}><strong>ISTJ · 復習間隔別の再正解率</strong><p>前回正解したカードの今回の自己評価。旧カード履歴を含むため、前回のカード版や条件は未確認の場合があります。</p>{gaps.map(x=><div key={x.name} style={{margin:"8px 0"}}>{x.name}：{pct(x.c,x.n)}（{x.c}/{x.n}）{x.n>0&&x.n<10?" · 少数データ":""}<div style={{height:6,background:"#EEEAF5",borderRadius:5}}><div style={{height:6,width:`${x.n?100*x.c/x.n:0}%`,background:"#9B91D5",borderRadius:5}}/></div></div>)}</div><div style={panel}><strong>ISTP · カード改善候補</strong><p>同じカード版で2回以上誤答。原因は未確定です。訳語や例文、出題方向を確認してください。</p>{weak.length?weak.slice(0,20).map((x,i)=><div key={i}>{x.name}（{x.deck}） · {x.bad}/{x.n}回誤答</div>):"該当なし"}</div><div style={panel}><strong>INTP · 次に検証すること</strong><p>{weak.length?`「${weak[0].name}」の意味や例文を見直し、別の日に再確認してください。`:"同じデッキで無制限学習と50秒チャレンジを比較し、後日の再正解率も確認しましょう。"}</p><small>条件差・出題順・カード難易度が異なるため、効果の因果関係は未確定。</small></div></>}</>}{!only&&<section style={{...panel,display:"grid",gap:14}}>
- <ExamDiscovery uid={uid} records={records} catalog={catalog}/>
-  <IntegratedDiscovery records={records} activities={activities} catalog={catalog} lang={lang} deck={deck} mode={mode} days={days}/>
- <header><small style={{color:"#6555AE",letterSpacing:".12em"}}>BEHAVIOR OBSERVATORY</small><h3 style={{margin:"5px 0"}}>行動・操作習慣の研究室</h3><p style={{margin:0}}>デッキ画面が利用可能になってからの実測。回答分析とは独立した全体集計です。</p></header>
- <label>行動の集計期間<select style={selectStyle} value={behaviorDays} onChange={e=>setBehaviorDays(e.target.value)}><option value="all">全期間</option><option value="7">直近7日</option><option value="30">直近30日</option></select></label>
- <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(135px,1fr))",gap:10}}>{[["初回学習までの中央値",duration(median(firstTimes)),`${firstTimes.length}訪問`],["デッキを開いて学習まで",duration(median(deckTimes)),`${deckTimes.length}開始`],["最初の計測対象操作まで",duration(median(timesOf(firstClicks,"elapsedMs"))),`${timesOf(firstClicks,"elapsedMs").length}訪問`],["学習開始のあった訪問",pct(startVisitCount,visits.length),`${startVisitCount}/${visits.length}訪問`]].map(([label,value,n])=><div key={label} style={{...panel,background:"#F5F3FA"}}><small>{label}</small><div style={{fontSize:23,fontWeight:700,color:"#51458B"}}>{value}</div><small>{n}</small></div>)}</div>
- <div style={panel}><strong>デッキ別：学習開始までの時間</strong>{starts.length?[...group(starts,a=>a.deck||"不明").entries()].map(([name,a])=><div key={name} style={{padding:"8px 0",borderTop:"1px solid #E4E3EF"}}>{name}：{duration(median(timesOf(a,"deckElapsedMs")))}（有効 {timesOf(a,"deckElapsedMs").length}件 / 開始 {a.length}件）</div>):<p>新規データ待ち</p>}</div>
- <div style={panel}><strong>初回学習開始の変化</strong>{(()=>{const allFirst=[...group(activities.filter(a=>a.kind==="start"&&a.visitId),a=>a.visitId!).values()].map(a=>[...a].sort((x,y)=>x.at-y.at)[0]);const a=timesOf(allFirst.filter(x=>x.at>=now-14*day&&x.at<now-7*day),"elapsedMs"),b=timesOf(allFirst.filter(x=>x.at>=now-7*day),"elapsedMs");return <p>前の7日 {duration(median(a))}（{a.length}件） → 直近7日 {duration(median(b))}（{b.length}件）{a.length<5||b.length<5?" · データ不足または少数データ":""}</p>;})()}</div>
- <div style={panel}><strong>最初に押すボタン</strong>{firstNames.length?firstNames.map(x=><div key={x.name}>{x.name} · {x.n}回（{pct(x.n,firstClicks.length)}）</div>):<p>新規データ待ち</p>}</div>
- <div style={panel}><strong>操作習慣の変化：直近7日 vs その前7日</strong><p>訪問数：{priorVisits} → {recentVisits}。同一ボタンの操作回数・画面準備からの経過時間の中央値を比較します。</p>{[...new Set([...latest,...previous].filter(a=>a.kind==="click").map(a=>a.feature))].map(name=>{const a=previous.filter(x=>x.kind==="click"&&x.feature===name),b=latest.filter(x=>x.kind==="click"&&x.feature===name);const x=median(timesOf(a,"elapsedMs")),y=median(timesOf(b,"elapsedMs"));return <div key={name} style={{borderTop:"1px solid #E4E3EF",padding:"9px 0"}}><strong>{name}</strong><div>{a.length} → {b.length}回 · {duration(x)} → {duration(y)}</div><small>{priorVisits&&recentVisits?`1訪問あたり ${(a.length/priorVisits).toFixed(2)} → ${(b.length/recentVisits).toFixed(2)}回`:"訪問比較データ不足"}{x!==null&&y!==null?` · ${duration(Math.abs(y-x))}${y<x?"短縮":y>x?"延長":"変化なし"}`:""}{a.length<5||b.length<5?" · 少数データ":""}</small></div>;})}</div>
- <div style={panel}><strong>ボタン別の利用状況</strong>{byButton.length?byButton.map(x=><div key={x.name} style={{borderTop:"1px solid #E4E3EF",padding:"8px 0"}}><strong>{x.name}</strong><div>{x.count}回 · {x.visits}訪問 · 最初の操作 {x.first}回</div><small>画面準備からの中央値 {duration(x.time)}</small></div>):<p>まだ新規操作記録がありません。</p>}{visits.length>0&&<p>この期間に記録された押下がない対象：{knownButtons.filter(x=>!observedNames.has(x)).join("、")||"なし"}（未表示の場合も含む）</p>}</div>
- <small>対象は登録済みのボタンのみ。入力内容・学習中の回答クリックはここでは収集しません。画面準備前の時間、別タブへの移動やウィンドウ離脱後の経過時間は除外。過去の未記録操作は復元できません。未開始の訪問は集計時点の値です。</small>
- </section>}{!only&&<div style={panel}><strong>Developer Observatory · 新規利用記録</strong><p>全期間・全デッキの計測対象機能のみ。未計測の機能は0回と表示しません。</p>{activityCounts.length?activityCounts.map(([name,n])=><div key={name}>{name}：{n}回</div>):"まだ記録なし"}</div>}</div>}</section>;
-}
+変更後：
+export function CognitiveAnalytics({uid,errors,retry,catalog=[],records=[]}:{uid:string;errors:number;retry:()=>void;catalog?:{name:string;language:string}[];records?:SessionRecord[]}){
+
+変更3：分析データの再取得を手動更新式に変更
+--------------------------------------------
+CognitiveAnalytics の state 宣言部分に次を追加：
+
+const [refreshToken,setRefreshToken]=useState(0);
+const [loadedAt,setLoadedAt]=useState<number|null>(null);
+
+元の useEffect 全体：
+
+useEffect(()=>{if(!open)return;let alive=true;setLoading(true);setError("");Promise.all([getAll<AnswerEvent>("answers",uid),getAll<Activity>("activities",uid)]).then(([a,b])=>{if(alive){setRows(a);setActivities(b);}}).catch(e=>{if(alive)setError(String(e));}).finally(()=>{if(alive)setLoading(false);});return()=>{alive=false;};},[uid,revision,open]);
+
+次のコードに置き換え：
+
+useEffect(()=>{
+  if(!open) return;
+  let alive=true;
+  setLoading(true);
+  setError("");
+  Promise.all([
+    getAll<AnswerEvent>("answers",uid),
+    getAll<Activity>("activities",uid)
+  ])
+    .then(([answerRows,activityRows])=>{
+      if(!alive) return;
+      setRows(answerRows);
+      setActivities(activityRows);
+      setLoadedAt(Date.now());
+    })
+    .catch(e=>{
+      if(alive) setError(String(e));
+    })
+    .finally(()=>{
+      if(alive) setLoading(false);
+    });
+  return()=>{alive=false;};
+},[uid,open,refreshToken]);
+
+変更4：分析画面に手動更新ボタンを追加
+--------------------------------------
+次の箇所を探してください：
+
+{open&&<div style={{display:"grid",gap:16,marginTop:18}}><header><small style={{color:"#6555AE",letterSpacing:".12em"}}>PERSONAL MEMORY LAB</small><h2 style={{margin:"5px 0"}}>記憶の変化を観測する</h2><p>新規回答のみ・このブラウザ内に保存。既存の学習履歴やXPは別管理。端末間同期・復元は未実装です。</p></header>
+
+次のように変更してください：
+
+{open&&<div style={{display:"grid",gap:16,marginTop:18}}><header><small style={{color:"#6555AE",letterSpacing:".12em"}}>PERSONAL MEMORY LAB</small><h2 style={{margin:"5px 0"}}>記憶の変化を観測する</h2><p>新規回答のみ・このブラウザ内に保存。既存の学習履歴やXPは別管理。端末間同期・復元は未実装です。</p><div style={{display:"flex",alignItems:"center",gap:10,flexWrap:"wrap",marginTop:10}}><button style={button} onClick={()=>setRefreshToken(x=>x+1)} disabled={loading}>{loading?"更新中…":"分析データを更新"}</button><small>{loadedAt?`最終取得：${new Date(loadedAt).toLocaleTimeString()}`:"未取得"}</small></div></header>
+
+変更5：メイン画面側の props 変更
+---------------------------------
+メインのAnkiファイルで、次の呼び出しを探してください：
+
+<CognitiveAnalytics key={authUser.uid} uid={authUser.uid} revision={cognitive.revision} errors={cognitive.errors} retry={cognitive.retry} records={studyRecords} catalog={decks.map(d=>({name:d.name,language:d.language}))} />
+
+次に置き換え：
+
+<CognitiveAnalytics key={authUser.uid} uid={authUser.uid} errors={cognitive.errors} retry={cognitive.retry} records={studyRecords} catalog={decks.map(d=>({name:d.name,language:d.language}))} />
+
+注意
+----
+・answers / activities の IndexedDB 保存は維持します。
+・回答イベント・操作イベントの収集内容は変更しません。
+・保存失敗件数の表示と再保存ボタンは維持します。
+・分析画面を開いた後の新しい記録は、自動では反映されません。「分析データを更新」を押すと最新化されます。
+・このパッチは、提示された cognitive analytics コードと、会話内で確認できたメイン画面の呼び出しに基づく変更指示です。プロジェクト全体のビルド検証は未実施です。
+
+追加で確認したい点
+------------------
+1. 親コンポーネントが cognitive.errors の変化で再描画される点は残ります。ただし通常の保存成功では errors の値が変わらないため、毎回の再描画を避けられます。
+2. IntegratedDiscovery / ExamDiscovery の分析計算は分析画面を表示している間に実行されます。さらに大規模データで重くなる場合は、分析計算の分割・Web Worker化・IndexedDBインデックスによる期間絞り込みを次段階で検討します。
+3. このパッチは既存IndexedDBデータを削除・移行しません。
