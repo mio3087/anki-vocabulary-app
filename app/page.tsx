@@ -352,11 +352,11 @@ export default function Page() {
   const quickPausedRef = useRef(false);
   const quickModeRef = useRef<"normal" | "50" | "100" | "unlimited">("normal");
   const finishStudyRef = useRef<() => Promise<void>>(async () => {});
+  // 学習終了フロー用: 4択のフィードバック待ち回答と、終了要求・保存状態を保持する
+  const pendingQuizAnswerRef = useRef<{ correct: boolean } | null>(null);
+  const finishAfterAnswerRef = useRef(false);
+  const lastStudyRecordRef = useRef<StudyRecord | null>(null);
   const deckSaveQueueRef = useRef<Promise<void>>(Promise.resolve());
-  const pendingDeckSaveRef = useRef<Deck | null>(null);
-  const deckSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const [isFinishingStudy, setIsFinishingStudy] = useState(false);
-  const [finishError, setFinishError] = useState("");
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const quizFeedbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -412,6 +412,8 @@ export default function Page() {
   const [rewardBusy, setRewardBusy] = useState(false);
 
   const [showSummaryModal, setShowSummaryModal] = useState(false);
+  const [finishState, setFinishState] = useState<"idle" | "saving" | "saved" | "failed">("idle");
+  const [studyRecordSaveStatus, setStudyRecordSaveStatus] = useState<"idle" | "saving" | "saved" | "failed" | "empty">("idle");
   const [rewardSaveStatus, setRewardSaveStatus] = useState<"success" | "failed" | "skipped">("skipped");
   const [rewardSaveMessage, setRewardSaveMessage] = useState("");
   const [rewardEarnedXp, setRewardEarnedXp] = useState(0);
@@ -520,7 +522,7 @@ export default function Page() {
       "folder.create": "フォルダ作成",
       "folder.move": "フォルダへ移動",
       "common.cancel": "キャンセル",
-      "study.quit": "学習を終了する",
+      "study.quit": "学習をやめる",
       "study.correct": "正解",
       "study.incorrect": "不正解",
       "study.answered": "回答",
@@ -691,12 +693,6 @@ export default function Page() {
   }, [coverPreview]);
 
   useEffect(() => {
-    return () => {
-      if (deckSaveTimerRef.current) clearTimeout(deckSaveTimerRef.current);
-    };
-  }, []);
-
-  useEffect(() => {
     const deck = decks.find((item) => item.name === currentDeck);
     if (!deck || !deckOpen) return;
 
@@ -786,41 +782,6 @@ export default function Page() {
 
   const persistDeck = async (deck: Deck) => {
     await setDoc(doc(db, "decks", deck.name), stripUndefined(deck) as Deck);
-  };
-
-  // 学習中は回答ごとの巨大なデッキ全体の書き込みをまとめ、最新状態だけを保存する。
-  // 終了時には必ずflushし、未保存の学習結果を残さない。
-  const flushPendingDeckSave = async () => {
-    if (deckSaveTimerRef.current) {
-      clearTimeout(deckSaveTimerRef.current);
-      deckSaveTimerRef.current = null;
-    }
-    const pending = pendingDeckSaveRef.current;
-    if (!pending) {
-      await deckSaveQueueRef.current;
-      return;
-    }
-    pendingDeckSaveRef.current = null;
-    const write = deckSaveQueueRef.current.catch(() => undefined).then(() => persistDeck(pending));
-    deckSaveQueueRef.current = write;
-    try {
-      await write;
-      deckSaveErrorsRef.current = [];
-    } catch (error) {
-      if (!pendingDeckSaveRef.current) pendingDeckSaveRef.current = pending;
-      throw error;
-    }
-  };
-
-  const scheduleDeckSave = (deck: Deck) => {
-    pendingDeckSaveRef.current = deck;
-    if (deckSaveTimerRef.current) clearTimeout(deckSaveTimerRef.current);
-    deckSaveTimerRef.current = setTimeout(() => {
-      void flushPendingDeckSave().catch((error) => {
-        console.error("カード学習記録保存エラー:", error);
-        deckSaveErrorsRef.current.push(error instanceof Error ? error.message : String(error));
-      });
-    }, 1200);
   };
 
   const persistFolder = async (folder: Folder) => {
@@ -1624,13 +1585,13 @@ export default function Page() {
     const selectedCards = prioritizedCards;
 
     finishLockRef.current = false;
+    finishAfterAnswerRef.current = false;
+    pendingQuizAnswerRef.current = null;
+    lastStudyRecordRef.current = null;
+    setFinishState("idle");
+    setStudyRecordSaveStatus("idle");
     studyCountsRef.current = { correct: 0, incorrect: 0 };
     deckSaveErrorsRef.current = [];
-    pendingDeckSaveRef.current = null;
-    if (deckSaveTimerRef.current) { clearTimeout(deckSaveTimerRef.current); deckSaveTimerRef.current = null; }
-    deckSaveQueueRef.current = Promise.resolve();
-    setIsFinishingStudy(false);
-    setFinishError("");
     setRewardSaveStatus("skipped");
     setRewardSaveMessage("");
     setRewardEarnedXp(0);
@@ -1680,12 +1641,10 @@ export default function Page() {
   ) => {
     const studyStartTime = studyStartRef.current;
     const studySessionId = sessionIdRef.current;
-    if (studyStartTime === null || studySessionId === null) {
-      throw new Error("学習セッション情報が見つかりません。");
-    }
+    if (studyStartTime === null || studySessionId === null) return;
 
     const answered = correctCount + incorrectCount;
-    if (answered === 0) return;
+    if (answered === 0) { setStudyRecordSaveStatus("empty"); return; }
 
     const now = Date.now();
     const dateObject = new Date(now);
@@ -1719,22 +1678,58 @@ export default function Page() {
         : Math.max(0, Math.floor(quickElapsedMs() / 1000)),
     };
 
-    // セッションIDをドキュメントIDにすることで、再試行時の二重登録を防ぐ。
-    await setDoc(doc(db, "studyRecords", record.id), record);
+    // 先に画面上の学習データへ反映する（保存待ちで記録が消えたように見せない）
+    lastStudyRecordRef.current = record;
+    setStudyRecordSaveStatus("saving");
     setStudyRecords((previous) =>
       [record, ...previous.filter((item) => item.id !== record.id)].sort(
         (a, b) => recordTimestamp(b)-recordTimestamp(a)
       )
     );
+    try {
+      await setDoc(doc(db, "studyRecords", record.id), stripUndefined(record) as StudyRecord);
+      setStudyRecordSaveStatus("saved");
+    } catch (error) {
+      console.error("学習記録保存エラー:", error);
+      // ローカル反映は残し、結果画面から再保存できるようにする（alertで処理を止めない）
+      setStudyRecordSaveStatus("failed");
+    }
+  };
+
+  const retrySaveStudyRecord = async () => {
+    const record = lastStudyRecordRef.current;
+    if (!record) return;
+    setStudyRecordSaveStatus("saving");
+    try {
+      await setDoc(doc(db, "studyRecords", record.id), stripUndefined(record) as StudyRecord);
+      setStudyRecordSaveStatus("saved");
+    } catch (error) {
+      console.error("学習記録再保存エラー:", error);
+      setStudyRecordSaveStatus("failed");
+    }
   };
 
   const finishStudy = async () => {
     if (finishLockRef.current) return;
     finishLockRef.current = true;
-    setIsFinishingStudy(true);
-    setFinishError("");
-    let completed = false;
-    try {
+    setFinishState("saving");
+    try { await finishStudyInner(); setFinishState("saved"); }
+    catch (error) {
+      console.error("学習終了処理エラー:", error);
+      setFinishState("failed");
+      // 何が失敗しても結果画面は必ず出す（ボタンが無反応に見える状態を作らない）
+      const { correct: c, incorrect: i } = studyCountsRef.current;
+      const t = c + i;
+      setSummaryData((prev) => prev ?? {
+        total: t, correct: c, incorrect: i,
+        rate: t > 0 ? ((c / t) * 100).toFixed(1) : "0.0",
+        durationSec: 0, missed: [], remembered: [],
+      });
+      setShowSummaryModal(true);
+    }
+  };
+
+  const finishStudyInner = async () => {
     if (quickActiveStartedRef.current !== null) {
       quickElapsedRef.current += Date.now() - quickActiveStartedRef.current;
       quickActiveStartedRef.current = null;
@@ -1744,8 +1739,7 @@ export default function Page() {
       window.speechSynthesis.cancel();
     }
 
-    // 回答中にまとめた最新デッキを保存してから学習結果を確定する。
-    await flushPendingDeckSave();
+    await deckSaveQueueRef.current;
 
     // Reactのstate反映を待たず、最後の回答まで確実に集計する。
     const { correct: finalCorrect, incorrect: finalIncorrect } = studyCountsRef.current;
@@ -1763,7 +1757,9 @@ export default function Page() {
       ? (studyStartTime ? Math.max(0, Math.floor((Date.now() - studyStartTime) / 1000)) : 0)
       : Math.max(0, Math.floor(quickElapsedMs() / 1000));
 
-    if (studySessionId && sessionUid === auth.currentUser?.uid) cognitive.activity({id:studySessionId+":finish",feature:"study/"+quickModeRef.current,kind:"finish",sessionId:studySessionId,deck:currentDeck,mode:quickModeRef.current,answered:total,correct:finalCorrect,target:studyCards.length,outcome:total===studyCards.length?"all-answered":"partial"});
+    try {
+      if (studySessionId && sessionUid === auth.currentUser?.uid) cognitive.activity({id:studySessionId+":finish",feature:"study/"+quickModeRef.current,kind:"finish",sessionId:studySessionId,deck:currentDeck,mode:quickModeRef.current,answered:total,correct:finalCorrect,target:studyCards.length,outcome:total===studyCards.length?"all-answered":"partial"});
+    } catch (e) { console.error("終了ログ記録エラー（学習記録の保存は続行）:", e); }
     await saveStudyRecord(finalCorrect, finalIncorrect);
     // Anki Lifeへの報酬連携
 const saveReward = async () => {
@@ -1890,6 +1886,13 @@ if (sessionUid && auth.currentUser?.uid === sessionUid && studySessionId && tota
  }
 };
 retryRewardRef.current = saveReward;
+// 結果画面を先に出してから報酬を保存する（報酬保存が遅くても「無反応」に見せない）
+{
+  const earlyMissed = Array.from(new Map(answerHistoryRef.current.filter((e) => !e.correct).map((e) => [e.card.id, e.card] as const)).values());
+  const earlyRemembered = Array.from(new Map(answerHistoryRef.current.filter((e) => e.correct).map((e) => [e.card.id, e.card] as const)).values());
+  setSummaryData({ total, correct: finalCorrect, incorrect: finalIncorrect, rate, durationSec, missed: earlyMissed, remembered: earlyRemembered });
+  setShowSummaryModal(true);
+}
 await saveReward();
 if (deckSaveErrorsRef.current.length > 0) {
   setRewardSaveMessage((previous) => `${previous} カード保存にも失敗しました: ${deckSaveErrorsRef.current[0]}`);
@@ -1923,15 +1926,6 @@ if (deckSaveErrorsRef.current.length > 0) {
     });
 
     setShowSummaryModal(true);
-    completed = true;
-    } catch (error) {
-      console.error("学習終了・保存エラー:", error);
-      const message = error instanceof Error ? error.message : String(error);
-      setFinishError(`保存できませんでした。通信を確認して「もう一度保存」を押してください。詳細: ${message}`);
-    } finally {
-      setIsFinishingStudy(false);
-      if (!completed) finishLockRef.current = false;
-    }
   };
 
   finishStudyRef.current = finishStudy;
@@ -2127,7 +2121,16 @@ if (deckSaveErrorsRef.current.length > 0) {
 
       updateDeckState(updatedDeck);
 
-      scheduleDeckSave(updatedDeck);
+      deckSaveQueueRef.current = deckSaveQueueRef.current.then(
+        async () => {
+          try {
+            await persistDeck(updatedDeck);
+          } catch (error) {
+            console.error("カード学習記録保存エラー:", error);
+            deckSaveErrorsRef.current.push(error instanceof Error ? error.message : String(error));
+          }
+        }
+      );
     }
 
     if (studyIndex < updatedStudyCards.length - 1) {
@@ -2145,7 +2148,15 @@ if (deckSaveErrorsRef.current.length > 0) {
   const currentCard = studyCards[studyIndex];
 
   const handleQuitStudy = () => {
-    // 回答フィードバック表示中でも、終了ボタンを押したらタイマーを止めて終了処理へ進む。
+    if (finishLockRef.current) return;
+    // 4択のフィードバック表示中（700ms）に押された場合、その回答を捨てない。
+    // タイマーを止めず、回答を集計してから終了する（以前はタイマー破棄で回答が消え、
+    // 回答0件扱いになって学習記録が保存されなかった）。
+    if (quizFeedbackTimerRef.current && pendingQuizAnswerRef.current) {
+      finishAfterAnswerRef.current = true;
+      setFinishState("saving");
+      return;
+    }
     if (quizFeedbackTimerRef.current) {
       clearTimeout(quizFeedbackTimerRef.current);
       quizFeedbackTimerRef.current = null;
@@ -2228,6 +2239,10 @@ if (deckSaveErrorsRef.current.length > 0) {
             <div style={{ fontSize: 12, color: "#66766A", marginTop: 4 }}>
               {rewardSaveStatus === "success" ? `Anki Lifeに反映済み / +${rewardEarnedCoins} コイン` : rewardSaveStatus === "failed" ? "Firebaseへの保存に失敗したため、まだ加算されていません" : "報酬なし"}
             </div>
+          </div>
+          <div role="status" style={{ marginTop: 12, padding: 14, borderRadius: 12, background: studyRecordSaveStatus === "saved" ? "#F1F5F1" : studyRecordSaveStatus === "empty" ? "#F7F7F2" : "#FFF1EE", border: `1px solid ${studyRecordSaveStatus === "saved" ? "#C9DCCC" : "#F0C6BD"}` }}>
+            <strong>{studyRecordSaveStatus === "saved" ? "✓ 学習データに保存しました" : studyRecordSaveStatus === "saving" ? "学習データを保存中…" : studyRecordSaveStatus === "empty" ? "回答が0件のため、学習記録は作られていません" : "⚠️ 学習データの保存に失敗しました"}</strong>
+            {studyRecordSaveStatus === "failed" && <div style={{ marginTop: 8 }}><button type="button" onClick={() => void retrySaveStudyRecord()} style={{ ...primaryButtonStyle, padding: "12px 16px" }}>学習データを再保存</button></div>}
           </div>
           <div role="status" style={{ marginTop: 12, padding: 14, borderRadius: 12, background: rewardSaveStatus === "success" ? "#F1F5F1" : "#FFF1EE", border: `1px solid ${rewardSaveStatus === "success" ? "#C9DCCC" : "#F0C6BD"}` }}>
             <strong>{rewardSaveStatus === "success" ? `⭐ +${rewardEarnedXp} XP / 🪙 +${rewardEarnedCoins} コイン` : rewardSaveStatus === "failed" ? "⚠️ Anki Lifeへの報酬保存に失敗" : "報酬なし"}</strong>
@@ -2361,20 +2376,23 @@ if (deckSaveErrorsRef.current.length > 0) {
             <button
               type="button"
               onClick={handleQuitStudy}
-              disabled={isFinishingStudy}
+              disabled={finishState === "saving"}
+              aria-label="学習を終了して保存する"
               style={{
                 border: "none",
-                background: isFinishingStudy ? "#E8E8ED" : "#E8F0E9",
+                background: finishState === "saving" ? "#8E8E93" : "#1D1D1F",
                 borderRadius: "12px",
-                padding: "13px 18px",
-                minHeight: 48,
-                color: "#345640",
+                padding: "14px 20px",
+                minHeight: "48px",
+                minWidth: "150px",
+                color: "#FFFFFF",
+                fontSize: "16px",
                 fontWeight: 700,
-                cursor: isFinishingStudy ? "wait" : "pointer",
-                opacity: isFinishingStudy ? 0.75 : 1,
+                cursor: finishState === "saving" ? "wait" : "pointer",
+                touchAction: "manipulation",
               }}
             >
-              {isFinishingStudy ? "保存しています…" : "学習を終了する"}
+              {finishState === "saving" ? "保存中…" : "■ 学習終了"}
             </button>
 
             <span
@@ -2387,20 +2405,6 @@ if (deckSaveErrorsRef.current.length > 0) {
               {studyIndex + 1} / {studyCards.length}
             </span>
           </div>
-
-          {isFinishingStudy && (
-            <p role="status" style={{ padding: 12, borderRadius: 10, background: "#F1F5F1", color: "#345640" }}>
-              学習結果とカードの更新を保存しています。このまま少しお待ちください。
-            </p>
-          )}
-          {finishError && (
-            <div role="alert" style={{ padding: 14, borderRadius: 10, background: "#FFF1EE", color: "#8A3428", marginBottom: 14 }}>
-              <p style={{ marginTop: 0 }}>{finishError}</p>
-              <button type="button" onClick={() => void finishStudyRef.current()} style={primaryButtonStyle}>
-                もう一度保存
-              </button>
-            </div>
-          )}
 
           <div
             style={{
@@ -2606,10 +2610,16 @@ if (deckSaveErrorsRef.current.length > 0) {
                         if (feedbackActive || answerLockRef.current || quickPaused) return;
                         const isCorrect = optionText === quizCorrectAnswer;
                         setQuizFeedback({ cardId: currentCard.id, selected: optionText, correct: isCorrect });
+                        pendingQuizAnswerRef.current = { correct: isCorrect };
                         quizFeedbackTimerRef.current = setTimeout(() => {
                           quizFeedbackTimerRef.current = null;
+                          pendingQuizAnswerRef.current = null;
                           setQuizFeedback(null);
                           answerCard(isCorrect, isCorrect ? "learned" : "weak", isCorrect ? 5 : 1);
+                          if (finishAfterAnswerRef.current) {
+                            finishAfterAnswerRef.current = false;
+                            void finishStudyRef.current();
+                          }
                         }, 700);
                       }}
                       style={{ minHeight: 76, padding: "14px 10px", borderRadius: 13, border: optionBorder, background: optionBackground, color: optionColor, fontSize: 16, fontWeight: 700, cursor: feedbackActive || quickPaused ? "default" : "pointer", overflowWrap: "anywhere", boxShadow: showCorrect ? "0 0 0 2px rgba(22,163,74,.12)" : showWrong ? "0 0 0 2px rgba(220,38,38,.12)" : "0 2px 7px rgba(30,60,40,.05)", transition: "background .15s ease, border .15s ease, color .15s ease" }}
@@ -2791,6 +2801,26 @@ if (deckSaveErrorsRef.current.length > 0) {
               </button>
             </div>
           )}
+
+          <div style={{ position: "sticky", bottom: "10px", marginTop: "18px", zIndex: 5 }}>
+            <button
+              type="button"
+              onClick={handleQuitStudy}
+              disabled={finishState === "saving"}
+              aria-label="学習を終了して保存する"
+              style={{
+                width: "100%", minHeight: "56px", border: "none", borderRadius: "14px",
+                background: finishState === "saving" ? "#8E8E93" : "#1D1D1F", color: "#FFFFFF",
+                fontSize: "17px", fontWeight: 800, cursor: finishState === "saving" ? "wait" : "pointer",
+                boxShadow: "0 6px 18px rgba(0,0,0,0.18)", touchAction: "manipulation",
+              }}
+            >
+              {finishState === "saving" ? "学習データを保存中…" : "■ 学習終了（保存する）"}
+            </button>
+            <div role="status" aria-live="polite" style={{ textAlign: "center", fontSize: "12px", color: "#68686D", marginTop: "6px" }}>
+              {finishState === "saving" ? "保存しています。そのままお待ちください。" : "押すと今回の結果が学習データに保存されます"}
+            </div>
+          </div>
 
           {!quizMode && showAnswer && answerMode === "4" && (
             <div
