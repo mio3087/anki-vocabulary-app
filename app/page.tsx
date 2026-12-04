@@ -353,6 +353,10 @@ export default function Page() {
   const quickModeRef = useRef<"normal" | "50" | "100" | "unlimited">("normal");
   const finishStudyRef = useRef<() => Promise<void>>(async () => {});
   const deckSaveQueueRef = useRef<Promise<void>>(Promise.resolve());
+  const pendingDeckSaveRef = useRef<Deck | null>(null);
+  const deckSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [isFinishingStudy, setIsFinishingStudy] = useState(false);
+  const [finishError, setFinishError] = useState("");
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const quizFeedbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -516,7 +520,7 @@ export default function Page() {
       "folder.create": "フォルダ作成",
       "folder.move": "フォルダへ移動",
       "common.cancel": "キャンセル",
-      "study.quit": "学習をやめる",
+      "study.quit": "学習を終了する",
       "study.correct": "正解",
       "study.incorrect": "不正解",
       "study.answered": "回答",
@@ -687,6 +691,12 @@ export default function Page() {
   }, [coverPreview]);
 
   useEffect(() => {
+    return () => {
+      if (deckSaveTimerRef.current) clearTimeout(deckSaveTimerRef.current);
+    };
+  }, []);
+
+  useEffect(() => {
     const deck = decks.find((item) => item.name === currentDeck);
     if (!deck || !deckOpen) return;
 
@@ -776,6 +786,41 @@ export default function Page() {
 
   const persistDeck = async (deck: Deck) => {
     await setDoc(doc(db, "decks", deck.name), stripUndefined(deck) as Deck);
+  };
+
+  // 学習中は回答ごとの巨大なデッキ全体の書き込みをまとめ、最新状態だけを保存する。
+  // 終了時には必ずflushし、未保存の学習結果を残さない。
+  const flushPendingDeckSave = async () => {
+    if (deckSaveTimerRef.current) {
+      clearTimeout(deckSaveTimerRef.current);
+      deckSaveTimerRef.current = null;
+    }
+    const pending = pendingDeckSaveRef.current;
+    if (!pending) {
+      await deckSaveQueueRef.current;
+      return;
+    }
+    pendingDeckSaveRef.current = null;
+    const write = deckSaveQueueRef.current.catch(() => undefined).then(() => persistDeck(pending));
+    deckSaveQueueRef.current = write;
+    try {
+      await write;
+      deckSaveErrorsRef.current = [];
+    } catch (error) {
+      if (!pendingDeckSaveRef.current) pendingDeckSaveRef.current = pending;
+      throw error;
+    }
+  };
+
+  const scheduleDeckSave = (deck: Deck) => {
+    pendingDeckSaveRef.current = deck;
+    if (deckSaveTimerRef.current) clearTimeout(deckSaveTimerRef.current);
+    deckSaveTimerRef.current = setTimeout(() => {
+      void flushPendingDeckSave().catch((error) => {
+        console.error("カード学習記録保存エラー:", error);
+        deckSaveErrorsRef.current.push(error instanceof Error ? error.message : String(error));
+      });
+    }, 1200);
   };
 
   const persistFolder = async (folder: Folder) => {
@@ -1581,6 +1626,11 @@ export default function Page() {
     finishLockRef.current = false;
     studyCountsRef.current = { correct: 0, incorrect: 0 };
     deckSaveErrorsRef.current = [];
+    pendingDeckSaveRef.current = null;
+    if (deckSaveTimerRef.current) { clearTimeout(deckSaveTimerRef.current); deckSaveTimerRef.current = null; }
+    deckSaveQueueRef.current = Promise.resolve();
+    setIsFinishingStudy(false);
+    setFinishError("");
     setRewardSaveStatus("skipped");
     setRewardSaveMessage("");
     setRewardEarnedXp(0);
@@ -1630,7 +1680,9 @@ export default function Page() {
   ) => {
     const studyStartTime = studyStartRef.current;
     const studySessionId = sessionIdRef.current;
-    if (studyStartTime === null || studySessionId === null) return;
+    if (studyStartTime === null || studySessionId === null) {
+      throw new Error("学習セッション情報が見つかりません。");
+    }
 
     const answered = correctCount + incorrectCount;
     if (answered === 0) return;
@@ -1667,23 +1719,22 @@ export default function Page() {
         : Math.max(0, Math.floor(quickElapsedMs() / 1000)),
     };
 
-    try {
-      await setDoc(doc(db, "studyRecords", record.id), record);
-
-      setStudyRecords((previous) =>
-        [record, ...previous.filter((item) => item.id !== record.id)].sort(
-          (a, b) => recordTimestamp(b)-recordTimestamp(a)
-        )
-      );
-    } catch (error) {
-      console.error("学習記録保存エラー:", error);
-      alert(tx("alert.studyRecordSaveFailed"));
-    }
+    // セッションIDをドキュメントIDにすることで、再試行時の二重登録を防ぐ。
+    await setDoc(doc(db, "studyRecords", record.id), record);
+    setStudyRecords((previous) =>
+      [record, ...previous.filter((item) => item.id !== record.id)].sort(
+        (a, b) => recordTimestamp(b)-recordTimestamp(a)
+      )
+    );
   };
 
   const finishStudy = async () => {
     if (finishLockRef.current) return;
     finishLockRef.current = true;
+    setIsFinishingStudy(true);
+    setFinishError("");
+    let completed = false;
+    try {
     if (quickActiveStartedRef.current !== null) {
       quickElapsedRef.current += Date.now() - quickActiveStartedRef.current;
       quickActiveStartedRef.current = null;
@@ -1693,7 +1744,8 @@ export default function Page() {
       window.speechSynthesis.cancel();
     }
 
-    await deckSaveQueueRef.current;
+    // 回答中にまとめた最新デッキを保存してから学習結果を確定する。
+    await flushPendingDeckSave();
 
     // Reactのstate反映を待たず、最後の回答まで確実に集計する。
     const { correct: finalCorrect, incorrect: finalIncorrect } = studyCountsRef.current;
@@ -1871,6 +1923,15 @@ if (deckSaveErrorsRef.current.length > 0) {
     });
 
     setShowSummaryModal(true);
+    completed = true;
+    } catch (error) {
+      console.error("学習終了・保存エラー:", error);
+      const message = error instanceof Error ? error.message : String(error);
+      setFinishError(`保存できませんでした。通信を確認して「もう一度保存」を押してください。詳細: ${message}`);
+    } finally {
+      setIsFinishingStudy(false);
+      if (!completed) finishLockRef.current = false;
+    }
   };
 
   finishStudyRef.current = finishStudy;
@@ -2066,16 +2127,7 @@ if (deckSaveErrorsRef.current.length > 0) {
 
       updateDeckState(updatedDeck);
 
-      deckSaveQueueRef.current = deckSaveQueueRef.current.then(
-        async () => {
-          try {
-            await persistDeck(updatedDeck);
-          } catch (error) {
-            console.error("カード学習記録保存エラー:", error);
-            deckSaveErrorsRef.current.push(error instanceof Error ? error.message : String(error));
-          }
-        }
-      );
+      scheduleDeckSave(updatedDeck);
     }
 
     if (studyIndex < updatedStudyCards.length - 1) {
@@ -2309,17 +2361,20 @@ if (deckSaveErrorsRef.current.length > 0) {
             <button
               type="button"
               onClick={handleQuitStudy}
+              disabled={isFinishingStudy}
               style={{
                 border: "none",
-                background: "#F2F2F7",
-                borderRadius: "9px",
-                padding: "9px 13px",
-                color: "#68686D",
-                fontWeight: 600,
-                cursor: "pointer",
+                background: isFinishingStudy ? "#E8E8ED" : "#E8F0E9",
+                borderRadius: "12px",
+                padding: "13px 18px",
+                minHeight: 48,
+                color: "#345640",
+                fontWeight: 700,
+                cursor: isFinishingStudy ? "wait" : "pointer",
+                opacity: isFinishingStudy ? 0.75 : 1,
               }}
             >
-              {tx("study.quit")}
+              {isFinishingStudy ? "保存しています…" : "学習を終了する"}
             </button>
 
             <span
@@ -2332,6 +2387,20 @@ if (deckSaveErrorsRef.current.length > 0) {
               {studyIndex + 1} / {studyCards.length}
             </span>
           </div>
+
+          {isFinishingStudy && (
+            <p role="status" style={{ padding: 12, borderRadius: 10, background: "#F1F5F1", color: "#345640" }}>
+              学習結果とカードの更新を保存しています。このまま少しお待ちください。
+            </p>
+          )}
+          {finishError && (
+            <div role="alert" style={{ padding: 14, borderRadius: 10, background: "#FFF1EE", color: "#8A3428", marginBottom: 14 }}>
+              <p style={{ marginTop: 0 }}>{finishError}</p>
+              <button type="button" onClick={() => void finishStudyRef.current()} style={primaryButtonStyle}>
+                もう一度保存
+              </button>
+            </div>
+          )}
 
           <div
             style={{
