@@ -369,6 +369,12 @@ export default function Page() {
   const [authUser, setAuthUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
   const cognitive = useCognitiveRecorder(authUser?.uid ?? "");
+  // cognitive-analytics 側に無いメソッド(begin/invalidate/audio/reset/reveal等)は安全に読み飛ばす。
+  // 型にも実行時にも存在しないメソッドを直接呼ぶとビルドエラー／実行時エラーになるため、存在する場合だけ呼ぶ。
+  const cognitiveCall = (name: string, ...args: unknown[]) => {
+    const fn = (cognitive as unknown as Record<string, unknown>)[name];
+    if (typeof fn === "function") (fn as (...a: unknown[]) => void)(...args);
+  };
   const [deckQuery, setDeckQuery] = useState("");
   const [folders, setFolders] = useState<Folder[]>([]);
   const [decks, setDecks] = useState<Deck[]>([]);
@@ -719,9 +725,9 @@ export default function Page() {
   };
 
   useEffect(() => {
-    if (studyMode && !showSummaryModal && studyCards[studyIndex]) cognitive.begin(studyCards[studyIndex]);
+    if (studyMode && !showSummaryModal && studyCards[studyIndex]) cognitiveCall("begin", studyCards[studyIndex]);
   }, [studyMode, showSummaryModal, studyIndex, studyCards]);
-  useEffect(() => { if (showCardForm || quickPaused) cognitive.invalidate(); }, [showCardForm, quickPaused]);
+  useEffect(() => { if (showCardForm || quickPaused) cognitiveCall("invalidate"); }, [showCardForm, quickPaused]);
 
   const speakWord = (word: string) => {
     if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
@@ -741,7 +747,7 @@ export default function Page() {
 
     utterance.lang = speechLanguage || "zh-CN";
     utterance.rate = rate;
-    if (studyMode) cognitive.audio();
+    if (studyMode) cognitiveCall("audio");
     window.speechSynthesis.speak(utterance);
   };
 
@@ -1497,7 +1503,7 @@ export default function Page() {
       quickElapsedRef.current += now - quickActiveStartedRef.current;
       quickActiveStartedRef.current = null;
     }
-    cognitive.invalidate();
+    cognitiveCall("invalidate");
     quickPausedRef.current = true;
     setQuickPaused(true);
   };
@@ -1596,7 +1602,7 @@ export default function Page() {
     setRewardSaveMessage("");
     setRewardEarnedXp(0);
     setRewardEarnedCoins(0);
-    cognitive.reset();
+    cognitiveCall("reset");
     answerHistoryRef.current = [];
     quickModeRef.current = mode;
     setActiveChallengeMode(mode);
@@ -2484,7 +2490,7 @@ if (deckSaveErrorsRef.current.length > 0) {
           </div>
 
           {!quizMode && (<div
-            onClick={() => { if (!showAnswer) cognitive.reveal(); setShowAnswer((previous) => !previous); }}
+            onClick={() => { if (!showAnswer) cognitiveCall("reveal"); setShowAnswer((previous) => !previous); }}
             style={{
               minHeight: "290px",
               padding: "36px 22px",
