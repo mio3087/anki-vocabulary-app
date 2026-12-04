@@ -43,6 +43,17 @@ type StudyLog = {
   note: string;
 };
 
+// Anki本体（学習画面）が保存する学習記録。カレンダーはこれを読んで自動反映する。
+type AnkiRecord = {
+  id: string;
+  date: string;
+  deckName: string;
+  answered: number;
+  correct: number;
+  incorrect: number;
+  duration: number; // 秒
+};
+
 type Exam = {
   id: string;
   name: string;
@@ -868,6 +879,7 @@ export default function CalendarPage() {
   const [selectedDate, setSelectedDate] = useState(today);
 
   const [tasks, setTasks] = useState<StudyTask[]>([]);
+  const [ankiRecords, setAnkiRecords] = useState<AnkiRecord[]>([]);
   const [logs, setLogs] = useState<StudyLog[]>([]);
   const [exams, setExams] = useState<Exam[]>([]);
   const [freezeCount, setFreezeCount] = useState<number>(1);
@@ -999,6 +1011,33 @@ export default function CalendarPage() {
     return () => unsubscribe();
   }, [user]);
 
+  // Anki本体の学習記録（studyRecords）をリアルタイム購読し、カレンダーへ自動反映する
+  useEffect(() => {
+    const recordsRef = collection(db, "studyRecords");
+    const unsubscribe = onSnapshot(
+      recordsRef,
+      (snapshot) => {
+        const next: AnkiRecord[] = snapshot.docs.map((item) => {
+          const data = item.data();
+          return {
+            id: item.id,
+            date: String(data.date ?? ""),
+            deckName: String(data.deckName ?? ""),
+            answered: Number(data.answered ?? 0),
+            correct: Number(data.correct ?? 0),
+            incorrect: Number(data.incorrect ?? 0),
+            duration: Number(data.duration ?? 0),
+          };
+        }).filter((r) => r.date && r.answered > 0);
+        setAnkiRecords(next);
+      },
+      (error) => {
+        console.error("Study records loading error:", error);
+      }
+    );
+    return () => unsubscribe();
+  }, []);
+
   // 学習記録・試験日・お休みチケット情報の保存
   useEffect(() => {
     if (!loaded) return;
@@ -1054,6 +1093,42 @@ export default function CalendarPage() {
       active = false;
     };
   }, [logs, exams, freezeCount, usedFreezeDates, loaded, user]);
+
+  // 日別のAnki学習量（回答数・正解数・秒・セッション数）
+  const ankiByDate = useMemo(() => {
+    const map = new Map<string, { answered: number; correct: number; seconds: number; sessions: number }>();
+    for (const r of ankiRecords) {
+      const cur = map.get(r.date) ?? { answered: 0, correct: 0, seconds: 0, sessions: 0 };
+      cur.answered += r.answered;
+      cur.correct += r.correct;
+      cur.seconds += r.duration;
+      cur.sessions += 1;
+      map.set(r.date, cur);
+    }
+    return map;
+  }, [ankiRecords]);
+
+  const ankiMinutes = (seconds: number) => (seconds <= 0 ? 0 : Math.max(1, Math.round(seconds / 60)));
+
+  // 手書き記録とAnki記録を合算した「実際に学んだ量」
+  const effectiveLogs = useMemo<StudyLog[]>(() => {
+    const map = new Map<string, StudyLog>();
+    for (const log of logs) map.set(log.date, { ...log });
+    for (const [date, a] of ankiByDate.entries()) {
+      const cur = map.get(date) ?? { date, words: 0, pages: 0, minutes: 0, note: "" };
+      cur.words += a.answered;
+      cur.minutes += ankiMinutes(a.seconds);
+      map.set(date, cur);
+    }
+    return [...map.values()].sort((x, y) => x.date.localeCompare(y.date));
+  }, [logs, ankiByDate]);
+
+  const selectedAnkiRecords = ankiRecords
+    .filter((r) => r.date === selectedDate)
+    .sort((a, b) => a.id.localeCompare(b.id));
+  const selectedAnki = ankiByDate.get(selectedDate);
+  const todayAnki = ankiByDate.get(today);
+  const todayManual = logs.find((log) => log.date === today);
 
   const selectedLog = logs.find((log) => log.date === selectedDate);
 
@@ -1114,7 +1189,7 @@ export default function CalendarPage() {
     ? Math.round((completedTasks / uniqueMonthTasks.length) * 100)
     : 0;
 
-  const monthLogs = logs.filter((log) => log.date.startsWith(monthPrefix));
+  const monthLogs = effectiveLogs.filter((log) => log.date.startsWith(monthPrefix));
 
   const studyDays = new Set([
     ...monthLogs
@@ -1132,11 +1207,12 @@ export default function CalendarPage() {
     (task) => task.status === "完了"
   ).length;
 
+  const selectedEffectiveLog = effectiveLogs.find((log) => log.date === selectedDate);
   const selectedHasStudy = Boolean(
-    selectedLog &&
-      (selectedLog.words > 0 ||
-        selectedLog.pages > 0 ||
-        selectedLog.minutes > 0)
+    selectedEffectiveLog &&
+      (selectedEffectiveLog.words > 0 ||
+        selectedEffectiveLog.pages > 0 ||
+        selectedEffectiveLog.minutes > 0)
   );
 
   const sortedExams = [...exams].sort((a, b) =>
@@ -1364,6 +1440,22 @@ export default function CalendarPage() {
           </div>
         ) : (
           <>
+            <section className="panel" style={{ marginBottom: "20px", padding: "18px 20px" }} aria-label="今日の学習">
+              <div style={{ display: "flex", flexWrap: "wrap", gap: "18px", alignItems: "baseline" }}>
+                <strong style={{ fontSize: "16px" }}>今日の学習</strong>
+                {todayAnki || todayManual ? (
+                  <span style={{ fontSize: "14px", lineHeight: 1.8 }}>
+                    {(todayAnki?.answered ?? 0) + (todayManual?.words ?? 0)} 問回答
+                    {todayAnki && todayAnki.answered > 0 && <> ・ 正解率 {Math.round((todayAnki.correct / todayAnki.answered) * 100)}%</>}
+                    {" ・ "}約 {(todayManual?.minutes ?? 0) + ankiMinutes(todayAnki?.seconds ?? 0)} 分
+                    {todayAnki && <> ・ {todayAnki.sessions} セッション</>}
+                  </span>
+                ) : (
+                  <span style={{ fontSize: "14px", color: "#8E8E93" }}>今日はまだ学習記録がありません。Ankiで学習すると自動でここに表示されます。</span>
+                )}
+              </div>
+            </section>
+
             <section className="stats-grid" aria-label={t.studyDaysCaption}>
               <article className="stat-card">
                 <div className="stat-top">
@@ -1490,7 +1582,7 @@ export default function CalendarPage() {
                     (task) => task.status === "完了"
                   ).length;
 
-                  const dayLog = logs.find((log) => log.date === date);
+                  const dayLog = effectiveLogs.find((log) => log.date === date);
                   const dayExams = exams.filter(
                     (exam) => exam.date === date
                   );
@@ -1759,6 +1851,37 @@ export default function CalendarPage() {
               </section>
 
               <div className="right-stack" style={{ display: "grid", gap: "20px" }}>
+                <section className="panel">
+                  <div className="panel-heading">
+                    <div>
+                      <p className="eyebrow">ANKI SESSIONS</p>
+                      <h2>Ankiの学習記録</h2>
+                      <p className="muted">{selectedDateLabel}</p>
+                    </div>
+                    <span className="count-pill">{selectedAnkiRecords.length} 件</span>
+                  </div>
+                  {selectedAnkiRecords.length === 0 ? (
+                    <div className="empty-state">
+                      <p>この日のAnki学習記録はありません</p>
+                      <span>学習を終了すると自動で記録されます（手入力は不要です）。</span>
+                    </div>
+                  ) : (
+                    <div style={{ display: "grid", gap: "10px" }}>
+                      {selectedAnki && (
+                        <p style={{ margin: 0, fontSize: "14px", lineHeight: 1.8 }}>
+                          合計 {selectedAnki.answered} 問 ・ 正解 {selectedAnki.correct} 問（正解率 {selectedAnki.answered ? Math.round((selectedAnki.correct / selectedAnki.answered) * 100) : 0}%） ・ 約 {ankiMinutes(selectedAnki.seconds)} 分
+                        </p>
+                      )}
+                      {selectedAnkiRecords.map((r) => (
+                        <div key={r.id} style={{ display: "flex", justifyContent: "space-between", gap: "10px", padding: "10px 12px", border: "1px solid #E5E5EA", borderRadius: "10px", fontSize: "13px" }}>
+                          <span style={{ fontWeight: 600, overflowWrap: "anywhere" }}>{r.deckName || "デッキ"}</span>
+                          <span style={{ whiteSpace: "nowrap" }}>{r.answered}問 ・ 正解{r.correct} ・ {Math.floor(r.duration / 60)}分{String(r.duration % 60).padStart(2, "0")}秒</span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </section>
+
                 <section className="panel log-panel">
                   <div className="panel-heading">
                     <div>
