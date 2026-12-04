@@ -10,7 +10,6 @@ import {
   deleteDoc,
   doc,
   getDocs,
-  getDocsFromServer,
     setDoc,
   runTransaction,
 } from "firebase/firestore";
@@ -356,6 +355,22 @@ export default function Page() {
   const finishAfterAnswerRef = useRef(false);
   const lastStudyRecordRef = useRef<StudyRecord | null>(null);
   const deckSaveQueueRef = useRef<Promise<void>>(Promise.resolve());
+  const deckSaveVersionRef = useRef(0);
+  // 保存待ちで画面を固めないためのタイムアウト付きawait（学習終了が2分以上止まる問題の対策）
+  const withTimeout = async (promise: Promise<unknown>, ms: number): Promise<boolean> => {
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    try {
+      await Promise.race([
+        promise,
+        new Promise((_, reject) => { timer = setTimeout(() => reject(new Error("timeout")), ms); }),
+      ]);
+      return true;
+    } catch {
+      return false;
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  };
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const quizFeedbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -373,6 +388,7 @@ export default function Page() {
   const [decks, setDecks] = useState<Deck[]>([]);
   const [studyRecords, setStudyRecords] = useState<StudyRecord[]>([]);
   const [timeMode,setTimeMode]=useState<TimeMode>("all");
+  const [analyticsOpen, setAnalyticsOpen] = useState(false);
   const [timePeriod,setTimePeriod]=useState<TimeWindow>(10);
   const [analyticsElapsed,setAnalyticsElapsed]=useState(0);
   const analyticsClock=useRef({last:0,active:0,scope:"all" as "all"|"mistakes"|"other",visible:true});
@@ -455,6 +471,8 @@ export default function Page() {
   const [cardExampleJapanese, setCardExampleJapanese] = useState("");
 
   const [cardSearch, setCardSearch] = useState("");
+  const [cardListLimit, setCardListLimit] = useState(100);
+  useEffect(() => { setCardListLimit(100); }, [currentDeck]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
   const [loadAttempt, setLoadAttempt] = useState(0);
@@ -541,7 +559,7 @@ export default function Page() {
       setLoading(true);
       setLoadError("");
       try {
-        const folderSnapshot = await getDocsFromServer(collection(db, "folders"));
+        const folderSnapshot = await getDocs(collection(db, "folders"));
         const loadedFolders: Folder[] = folderSnapshot.docs.map((item, index) => ({
           id: item.id,
           name: item.data().name || item.id,
@@ -565,7 +583,7 @@ export default function Page() {
         if (cancelled) return;
         setFolders(loadedFolders);
 
-        const deckSnapshot = await getDocsFromServer(collection(db, "decks"));
+        const deckSnapshot = await getDocs(collection(db, "decks"));
         const loadedDecks: Deck[] = deckSnapshot.docs.map((item, index) => {
           const data = item.data();
 
@@ -1647,11 +1665,11 @@ export default function Page() {
         (a, b) => recordTimestamp(b)-recordTimestamp(a)
       )
     );
-    try {
-      await setDoc(doc(db, "studyRecords", record.id), stripUndefined(record) as StudyRecord);
+    const ok = await withTimeout(setDoc(doc(db, "studyRecords", record.id), stripUndefined(record) as StudyRecord), 10000);
+    if (ok) {
       setStudyRecordSaveStatus("saved");
-    } catch (error) {
-      console.error("学習記録保存エラー:", error);
+    } else {
+      console.error("学習記録保存エラーまたはタイムアウト");
       // ローカル反映は残し、結果画面から再保存できるようにする（alertで処理を止めない）
       setStudyRecordSaveStatus("failed");
     }
@@ -1661,13 +1679,8 @@ export default function Page() {
     const record = lastStudyRecordRef.current;
     if (!record) return;
     setStudyRecordSaveStatus("saving");
-    try {
-      await setDoc(doc(db, "studyRecords", record.id), stripUndefined(record) as StudyRecord);
-      setStudyRecordSaveStatus("saved");
-    } catch (error) {
-      console.error("学習記録再保存エラー:", error);
-      setStudyRecordSaveStatus("failed");
-    }
+    const okRetry = await withTimeout(setDoc(doc(db, "studyRecords", record.id), stripUndefined(record) as StudyRecord), 10000);
+    setStudyRecordSaveStatus(okRetry ? "saved" : "failed");
   };
 
   const finishStudy = async () => {
@@ -1700,7 +1713,7 @@ export default function Page() {
       window.speechSynthesis.cancel();
     }
 
-    await deckSaveQueueRef.current;
+    await withTimeout(deckSaveQueueRef.current, 5000);
 
     // Reactのstate反映を待たず、最後の回答まで確実に集計する。
     const { correct: finalCorrect, incorrect: finalIncorrect } = studyCountsRef.current;
@@ -1718,6 +1731,13 @@ export default function Page() {
       ? (studyStartTime ? Math.max(0, Math.floor((Date.now() - studyStartTime) / 1000)) : 0)
       : Math.max(0, Math.floor(quickElapsedMs() / 1000));
 
+    // 結果画面を先に出す（保存の完了を待たない）。保存状態は結果画面に表示され続ける。
+    {
+      const earlyMissed = Array.from(new Map(answerHistoryRef.current.filter((e) => !e.correct).map((e) => [e.card.id, e.card] as const)).values());
+      const earlyRemembered = Array.from(new Map(answerHistoryRef.current.filter((e) => e.correct).map((e) => [e.card.id, e.card] as const)).values());
+      setSummaryData({ total, correct: finalCorrect, incorrect: finalIncorrect, rate, durationSec, missed: earlyMissed, remembered: earlyRemembered });
+      setShowSummaryModal(true);
+    }
     await saveStudyRecord(finalCorrect, finalIncorrect);
     // Anki Lifeへの報酬連携
 const saveReward = async () => {
@@ -1844,14 +1864,7 @@ if (sessionUid && auth.currentUser?.uid === sessionUid && studySessionId && tota
  }
 };
 retryRewardRef.current = saveReward;
-// 結果画面を先に出してから報酬を保存する（報酬保存が遅くても「無反応」に見せない）
-{
-  const earlyMissed = Array.from(new Map(answerHistoryRef.current.filter((e) => !e.correct).map((e) => [e.card.id, e.card] as const)).values());
-  const earlyRemembered = Array.from(new Map(answerHistoryRef.current.filter((e) => e.correct).map((e) => [e.card.id, e.card] as const)).values());
-  setSummaryData({ total, correct: finalCorrect, incorrect: finalIncorrect, rate, durationSec, missed: earlyMissed, remembered: earlyRemembered });
-  setShowSummaryModal(true);
-}
-await saveReward();
+await withTimeout(saveReward(), 15000);
 if (deckSaveErrorsRef.current.length > 0) {
   setRewardSaveMessage((previous) => `${previous} カード保存にも失敗しました: ${deckSaveErrorsRef.current[0]}`);
 }
@@ -2078,8 +2091,12 @@ if (deckSaveErrorsRef.current.length > 0) {
 
       updateDeckState(updatedDeck);
 
+      const saveVersion = ++deckSaveVersionRef.current;
       deckSaveQueueRef.current = deckSaveQueueRef.current.then(
         async () => {
+          // 新しい回答の保存が後に控えている場合、古いスナップショットの全件書き込みは省略する
+          // （2,000語超のデッキでは回答ごとの全件書き込みが詰まり、終了処理が止まって見えるため）
+          if (saveVersion !== deckSaveVersionRef.current) return;
           try {
             await persistDeck(updatedDeck);
           } catch (error) {
@@ -2097,7 +2114,7 @@ if (deckSaveErrorsRef.current.length > 0) {
     }
 
     void (async () => {
-      await deckSaveQueueRef.current;
+      await withTimeout(deckSaveQueueRef.current, 5000);
       await finishStudy();
     })();
   };
@@ -3351,7 +3368,7 @@ if (deckSaveErrorsRef.current.length > 0) {
               {tx("deck.empty")}
             </div>
           ) : (
-            filteredCards.map((card) => (
+            filteredCards.slice(0, cardListLimit).map((card) => (
               <article
                 key={card.id}
                 style={{
@@ -3438,6 +3455,11 @@ if (deckSaveErrorsRef.current.length > 0) {
               </article>
             ))
           )}
+          {filteredCards.length > cardListLimit && (
+            <button type="button" onClick={() => setCardListLimit((n) => n + 200)} style={{ ...secondaryButtonStyle, width: "100%", padding: "14px" }}>
+              もっと表示（残り {(filteredCards.length - cardListLimit).toLocaleString()} 件）
+            </button>
+          )}
         </section>
       </main>
     );
@@ -3454,7 +3476,7 @@ if (deckSaveErrorsRef.current.length > 0) {
     const reviewed = deck.cards.filter(c => (c.reviewCount ?? 0) > 0).length;
     const mastered = deck.cards.filter(c => c.learningStatus === "learned" || c.learningStatus === "perfect").length;
     const percent = deck.cards.length ? Math.round(mastered / deck.cards.length * 100) : 0;
-    const duplicates = getDuplicateCardGroups(deck.name).length;
+    const duplicates = duplicateDeckName === deck.name ? getDuplicateCardGroups(deck.name).length : 0;
     const lang = languageOptions.find(([code]) => code === deck.language)?.[1] ?? deck.language;
     return (
       <article key={deck.name} style={{border:"1px solid #E2E8E4", borderRadius:14, background:"#FFFFFF", marginBottom:10, overflow:"hidden"}}>
@@ -3469,7 +3491,7 @@ if (deckSaveErrorsRef.current.length > 0) {
         <div style={{padding:"0 14px 12px"}}><div style={{display:"flex",justifyContent:"space-between",gap:8,fontSize:11,color:"#68766D",marginBottom:6}}><span>学習済み {reviewed}/{deck.cards.length}</span><span>覚えた・完璧 {percent}%</span></div><div role="progressbar" aria-label="覚えた・完璧の割合" aria-valuenow={percent} aria-valuemin={0} aria-valuemax={100} style={{height:5,background:"#E9EEEA",borderRadius:5,overflow:"hidden"}}><div style={{width:`${percent}%`,height:"100%",background:"#718675"}}/></div></div>
         <details style={{borderTop:"1px solid #EDF0ED",padding:"9px 14px",fontSize:12,color:"#526B58"}}><summary style={{cursor:"pointer",fontWeight:600}}>デッキ管理{duplicates > 0 ? ` · 重複候補 ${duplicates}組` : ""}</summary><div style={{display:"flex",flexWrap:"wrap",gap:8,alignItems:"center",marginTop:12}}>
           <button type="button" style={secondaryButtonStyle} disabled={deckIndex===0} onClick={()=>moveDeckOrder(list,deckIndex,"up")} aria-label="上に移動">↑</button><button type="button" style={secondaryButtonStyle} disabled={deckIndex===list.length-1} onClick={()=>moveDeckOrder(list,deckIndex,"down")} aria-label="下に移動">↓</button>
-          <button type="button" style={{...secondaryButtonStyle,fontSize:12}} data-observe="重複チェック" onClick={()=>{setEditingDuplicateCard(null);setDuplicateDeckName(deck.name);}}>重複チェック ({duplicates})</button>
+          <button type="button" style={{...secondaryButtonStyle,fontSize:12}} data-observe="重複チェック" onClick={()=>{setEditingDuplicateCard(null);setDuplicateDeckName(deck.name);}}>重複チェック</button>
           <select aria-label="フォルダを移動" value={deck.folderId||""} onChange={e=>moveDeck(deck.name,e.target.value||null)} style={{...secondaryButtonStyle,maxWidth:"100%",fontSize:12}}><option value="">{tx("folder.uncategorized")}</option>{folders.map(f=><option key={f.id} value={f.id}>{f.name}</option>)}</select>
           <button type="button" onClick={()=>deleteDeck(deck.name)} style={{...secondaryButtonStyle,color:"#B34A4A",fontSize:12}}>削除</button>
         </div></details>
@@ -3542,9 +3564,9 @@ if (deckSaveErrorsRef.current.length > 0) {
 
       </header>
 
-      <details style={{margin:"0 0 16px",border:"1px solid #E5E5EA",borderRadius:12,padding:"12px 16px",background:"white"}}>
+      <details onToggle={(e) => setAnalyticsOpen((e.currentTarget as HTMLDetailsElement).open)} style={{margin:"0 0 16px",border:"1px solid #E5E5EA",borderRadius:12,padding:"12px 16px",background:"white"}}>
         <summary data-observe="Learning Observatory" style={{cursor:"pointer",fontWeight:600,fontSize:15,color:"#51458B"}}>◉ Learning Observatory</summary>
-      <LearningTimeAnalytics decks={decks} records={studyRecords} mode={timeMode} setMode={setTimeMode} period={timePeriod} setPeriod={setTimePeriod} mistakes={d=>getMistakeCards(d,"all").length} openDeck={(d,weak)=>{autoStartRef.current=true;setCurrentDeck(d.name);setSpeechLanguage(d.language);setStudyStatusFilter(weak?"mistakes":"all");setDeckOpen(true);}} />
+      {analyticsOpen && <LearningTimeAnalytics decks={decks} records={studyRecords} mode={timeMode} setMode={setTimeMode} period={timePeriod} setPeriod={setTimePeriod} mistakes={d=>getMistakeCards(d,"all").length} openDeck={(d,weak)=>{autoStartRef.current=true;setCurrentDeck(d.name);setSpeechLanguage(d.language);setStudyStatusFilter(weak?"mistakes":"all");setDeckOpen(true);}} />}
       </details>
       {/* 重複チェック・自動一括削除モーダル */}
       {duplicateDeck && (
