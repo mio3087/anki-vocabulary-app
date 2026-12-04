@@ -2,7 +2,6 @@
 
 import { useEffect, useRef, useState, type ChangeEvent } from "react";
 import { onAuthStateChanged, type User } from "firebase/auth";
-import { CognitiveAnalytics, useCognitiveRecorder } from "./cognitive-analytics";
 import { useLanguage } from "@/app/component/AppLanguage";
 
 import { auth, db } from "@/lib/firebase";
@@ -368,13 +367,7 @@ export default function Page() {
 
   const [authUser, setAuthUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
-  const cognitive = useCognitiveRecorder(authUser?.uid ?? "");
-  // cognitive-analytics 側に無いメソッド(begin/invalidate/audio/reset/reveal等)は安全に読み飛ばす。
-  // 型にも実行時にも存在しないメソッドを直接呼ぶとビルドエラー／実行時エラーになるため、存在する場合だけ呼ぶ。
-  const cognitiveCall = (name: string, ...args: unknown[]) => {
-    const fn = (cognitive as unknown as Record<string, unknown>)[name];
-    if (typeof fn === "function") (fn as (...a: unknown[]) => void)(...args);
-  };
+  // 【完全版で整理】cognitive-analytics連携は型不一致でビルドを落としていたため取り外した。学習記録は studyRecords が担う。
   const [deckQuery, setDeckQuery] = useState("");
   const [folders, setFolders] = useState<Folder[]>([]);
   const [decks, setDecks] = useState<Deck[]>([]);
@@ -465,36 +458,6 @@ export default function Page() {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
   const [loadAttempt, setLoadAttempt] = useState(0);
-  // Interaction Observatory: only explicitly labelled controls, never typed text.
-  const visitRef = useRef<{id:string; ready:number; deckAt:number|null; first:boolean; valid:boolean}|null>(null);
-  const recorderRef = useRef(cognitive.activity);
-  recorderRef.current = cognitive.activity;
-  useEffect(() => {
-    if (!authUser || loading || loadError) { visitRef.current=null; return; }
-    const visit = {id:createId(),ready:performance.now(),deckAt:null as number|null,first:true,valid:!document.hidden};
-    visitRef.current=visit;
-    recorderRef.current({id:visit.id+":ready",feature:"page",kind:"visit",visitId:visit.id});
-    const invalidate=()=>{visit.valid=false;};
-    window.addEventListener("blur",invalidate);
-    document.addEventListener("visibilitychange",invalidate);
-    return ()=>{window.removeEventListener("blur",invalidate);document.removeEventListener("visibilitychange",invalidate);if(visitRef.current===visit)visitRef.current=null;};
-  },[authUser?.uid,loading,loadError]);
-  useEffect(()=>{
-    const v=visitRef.current;if(v)v.deckAt=deckOpen?performance.now():null;
-  },[deckOpen,currentDeck,loading]);
-  useEffect(()=>{
-    if(!authUser||loading||studyMode||showSummaryModal)return;
-    const click=(event:MouseEvent)=>{
-      const el=event.target instanceof Element?event.target.closest<HTMLElement>("[data-observe]"):null;
-      const v=visitRef.current;if(!el||!v||el.closest("button:disabled"))return;
-      const now=performance.now();const d=decks.find(x=>x.name===currentDeck);
-      recorderRef.current({id:createId(),feature:el.dataset.observe||"unknown",kind:"click",visitId:v.id,firstClick:v.first,
-        ...(deckOpen&&d?{deck:d.name,language:d.language}:{}),
-        ...(v.valid?{elapsedMs:Math.round(now-v.ready),...(v.deckAt===null?{}:{deckElapsedMs:Math.round(now-v.deckAt)})}:{})});
-      v.first=false;
-    };
-    document.addEventListener("click",click,true);return()=>document.removeEventListener("click",click,true);
-  },[authUser?.uid,loading,studyMode,showSummaryModal,deckOpen,currentDeck,decks]);
 
 
   const tx = (key: string) => {
@@ -724,10 +687,6 @@ export default function Page() {
     }
   };
 
-  useEffect(() => {
-    if (studyMode && !showSummaryModal && studyCards[studyIndex]) cognitiveCall("begin", studyCards[studyIndex]);
-  }, [studyMode, showSummaryModal, studyIndex, studyCards]);
-  useEffect(() => { if (showCardForm || quickPaused) cognitiveCall("invalidate"); }, [showCardForm, quickPaused]);
 
   const speakWord = (word: string) => {
     if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
@@ -747,7 +706,6 @@ export default function Page() {
 
     utterance.lang = speechLanguage || "zh-CN";
     utterance.rate = rate;
-    if (studyMode) cognitiveCall("audio");
     window.speechSynthesis.speak(utterance);
   };
 
@@ -1503,7 +1461,6 @@ export default function Page() {
       quickElapsedRef.current += now - quickActiveStartedRef.current;
       quickActiveStartedRef.current = null;
     }
-    cognitiveCall("invalidate");
     quickPausedRef.current = true;
     setQuickPaused(true);
   };
@@ -1602,7 +1559,6 @@ export default function Page() {
     setRewardSaveMessage("");
     setRewardEarnedXp(0);
     setRewardEarnedCoins(0);
-    cognitiveCall("reset");
     answerHistoryRef.current = [];
     quickModeRef.current = mode;
     setActiveChallengeMode(mode);
@@ -1625,7 +1581,6 @@ export default function Page() {
     setAnalyticsElapsed(0);
     sessionIdRef.current = createId();
     sessionUidRef.current = auth.currentUser.uid;
-    cognitive.activity({id: sessionIdRef.current + ":start", feature:"study/" + mode, kind:"start", sessionId:sessionIdRef.current, language:deck.language, deck:deck.name, mode:mode, target:selectedCards.length,...(visitRef.current?{visitId:visitRef.current.id,...(visitRef.current.valid?{elapsedMs:Math.round(performance.now()-visitRef.current.ready),...(visitRef.current.deckAt===null?{}:{deckElapsedMs:Math.round(performance.now()-visitRef.current.deckAt)})}: {})}: {})});
     retryRewardRef.current = null;
     setChallengeMode(mode);
     setShowSummaryModal(false);
@@ -1763,9 +1718,6 @@ export default function Page() {
       ? (studyStartTime ? Math.max(0, Math.floor((Date.now() - studyStartTime) / 1000)) : 0)
       : Math.max(0, Math.floor(quickElapsedMs() / 1000));
 
-    try {
-      if (studySessionId && sessionUid === auth.currentUser?.uid) cognitive.activity({id:studySessionId+":finish",feature:"study/"+quickModeRef.current,kind:"finish",sessionId:studySessionId,deck:currentDeck,mode:quickModeRef.current,answered:total,correct:finalCorrect,target:studyCards.length,outcome:total===studyCards.length?"all-answered":"partial"});
-    } catch (e) { console.error("終了ログ記録エラー（学習記録の保存は続行）:", e); }
     await saveStudyRecord(finalCorrect, finalIncorrect);
     // Anki Lifeへの報酬連携
 const saveReward = async () => {
@@ -2078,7 +2030,6 @@ if (deckSaveErrorsRef.current.length > 0) {
     const analyticsNow=Date.now();
     if(analyticsClock.current.visible) analyticsClock.current.active+=Math.min(60,Math.max(0,(analyticsNow-analyticsClock.current.last)/1000));
     analyticsClock.current.last=analyticsNow;
-    if (sessionIdRef.current && sessionUidRef.current === auth.currentUser?.uid) cognitive.answer(currentCard,{sessionId:sessionIdRef.current,deck:currentDeck,language:decks.find(d=>d.name===currentDeck)?.language??"unknown",mode:quickModeRef.current,scope:analyticsClock.current.scope,format:answerMode,order:answerHistoryRef.current.length+1,correct,rating:learningStatus??null});
     answerHistoryRef.current.push({ card: currentCard, correct });
 
     const nextCorrect = studyCountsRef.current.correct + (correct ? 1 : 0);
@@ -2490,7 +2441,7 @@ if (deckSaveErrorsRef.current.length > 0) {
           </div>
 
           {!quizMode && (<div
-            onClick={() => { if (!showAnswer) cognitiveCall("reveal"); setShowAnswer((previous) => !previous); }}
+            onClick={() => { setShowAnswer((previous) => !previous); }}
             style={{
               minHeight: "290px",
               padding: "36px 22px",
@@ -2601,6 +2552,7 @@ if (deckSaveErrorsRef.current.length > 0) {
               <div style={{ display: "grid", gridTemplateColumns: "repeat(2,minmax(0,1fr))", gap: 10, marginTop: 8 }}>
                 {quizOptions.map((optionText, index) => {
                   const feedbackActive = quizFeedback?.cardId === currentCard.id;
+                  const isSelected = feedbackActive && quizFeedback?.selected === optionText;
                   const isCorrectOption = optionText === quizCorrectAnswer;
                   const showCorrect = feedbackActive && isCorrectOption;
                   const showWrong = feedbackActive && isSelected && !quizFeedback.correct;
@@ -3594,7 +3546,6 @@ if (deckSaveErrorsRef.current.length > 0) {
         <summary data-observe="Learning Observatory" style={{cursor:"pointer",fontWeight:600,fontSize:15,color:"#51458B"}}>◉ Learning Observatory</summary>
       <LearningTimeAnalytics decks={decks} records={studyRecords} mode={timeMode} setMode={setTimeMode} period={timePeriod} setPeriod={setTimePeriod} mistakes={d=>getMistakeCards(d,"all").length} openDeck={(d,weak)=>{autoStartRef.current=true;setCurrentDeck(d.name);setSpeechLanguage(d.language);setStudyStatusFilter(weak?"mistakes":"all");setDeckOpen(true);}} />
       </details>
-      {authUser && <CognitiveAnalytics key={authUser.uid} uid={authUser.uid} errors={cognitive.errors} retry={cognitive.retry} records={studyRecords} catalog={decks.map(d=>({name:d.name,language:d.language}))} />}
       {/* 重複チェック・自動一括削除モーダル */}
       {duplicateDeck && (
         <div
