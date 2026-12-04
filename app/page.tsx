@@ -368,7 +368,7 @@ export default function Page() {
 
   const [authUser, setAuthUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
-  const cognitive = useCognitiveRecorder(authUser?.uid ?? null);
+  const cognitive = useCognitiveRecorder(authUser?.uid ?? "");
   const [deckQuery, setDeckQuery] = useState("");
   const [folders, setFolders] = useState<Folder[]>([]);
   const [decks, setDecks] = useState<Deck[]>([]);
