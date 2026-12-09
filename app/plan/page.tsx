@@ -542,32 +542,87 @@ export default function PlanPage() {
 
   const ja = lang === "ja";
   const ui = (j: string, e: string) => ja ? j : e;
-  const panel = "rounded-2xl border border-[#e5e5e9] bg-white p-5 sm:p-6 shadow-sm";
-  const field = "mt-2 w-full rounded-xl border border-[#dedee5] bg-white p-3 text-sm focus:outline-none focus:ring-2 focus:ring-[#a5a0c8]";
-  const button = "rounded-xl border border-[#dedee5] bg-white px-4 py-2.5 text-sm font-medium hover:bg-[#f4f3f8]";
-  const primary = "rounded-xl bg-[#555075] px-5 py-3 text-sm font-semibold text-white hover:bg-[#413d61] disabled:opacity-40";
+  // デザイン統一（ホームと共通）：白カード＋細い枠線、アクセントはテーマカラー変数
+  const panel = "rounded-2xl border border-[#E5E5EA] bg-white p-5 sm:p-6 shadow-sm";
+  const field = "mt-2 w-full rounded-xl border border-[#DEDEE5] bg-white p-3 text-sm focus:outline-none focus:ring-2 focus:ring-[#B9C4BB]";
+  const button = "inline-flex items-center justify-center rounded-[10px] border border-[#E5E5EA] bg-white px-4 py-2.5 text-sm font-semibold text-[#1D1D1F] hover:bg-[#F4F7F4]";
+  const primary = "inline-flex items-center justify-center rounded-[10px] bg-[#1D1D1F] px-5 py-3 text-sm font-semibold text-white hover:bg-[#333336] disabled:opacity-40";
+  const themeBtn = { background: "var(--anki-theme-color)" } as const;
   const active = plansWithMaterial.filter(p => (p.status ?? "pending") === "pending");
-  const visible = plansWithMaterial.filter(p => filter === "all" || (p.status ?? "pending") === filter).sort((a,b) => a.deadline.localeCompare(b.deadline));
+  const today = todayString();
+  // 表示上の並びだけ：今日の分 → 期限が近い順（保存データの順序は変えない）
+  const displayRank = (p: Plan) => {
+    const s = p.status ?? "pending";
+    if (s === "pending" && p.startDate <= today && today <= p.deadline) return 0;
+    if (s === "pending") return 1;
+    if (s === "postponed") return 2;
+    return 3;
+  };
+  const visible = plansWithMaterial.filter(p => filter === "all" || (p.status ?? "pending") === filter).sort((a,b) => displayRank(a) - displayRank(b) || a.deadline.localeCompare(b.deadline));
   const previewDays = countStudyDays(startDate, deadline, weekdays);
   const dateAfter = (n: number) => { const d = new Date(`${startDate || todayString()}T12:00:00`); d.setDate(d.getDate()+n-1); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`; };
-  const today = todayString();
+  // 進捗は教材の学習範囲（Material.studyRanges）のカバー量 ÷ 計画の総量（1周目）から計算する。教材未連携・範囲未記録なら null（バーは出さない）
+  const planStats = (p: Plan) => {
+    const m = materials.find(x => x.id === p.materialId);
+    const total = p.totalItems;
+    const unit = m?.type === "deck" ? t.unitDeck : t.unitBook;
+    const covered = m ? Math.min(total, getCoveredCount(m.studyRanges.map(r => ({ ...r, end: Math.min(r.end, total) })))) : null;
+    const percent = covered !== null && total > 0 ? Math.round(100 * covered / total) : null;
+    const remaining = covered === null ? null : Math.max(0, total - covered);
+    const days = countStudyDays(p.startDate, p.deadline, p.weekdays);
+    const left = countStudyDays(today > p.startDate ? today : p.startDate, p.deadline, p.weekdays);
+    const target = getPlannedPercent(p);
+    const status = p.status ?? "pending";
+    const overdue = status === "pending" && p.deadline !== "" && p.deadline < today;
+    const isToday = status === "pending" && p.startDate <= today && today <= p.deadline;
+    return { m, total, unit, covered, percent, remaining, days, left, target, status, overdue, isToday };
+  };
+  const todayPlans = plansWithMaterial.map(p => ({ p, s: planStats(p) })).filter(x => x.s.isToday).sort((a, b) => a.p.deadline.localeCompare(b.p.deadline));
+  const statusBadge = (status: PlanStatus) =>
+    status === "completed"
+      ? { background: "#EAF3EA", color: "#49664F" }
+      : status === "postponed"
+        ? { background: "#F7EEDD", color: "#8A6D3B" }
+        : { background: "var(--anki-theme-light)", color: "var(--anki-theme-dark)" };
   const openEditor = (p?: Plan) => {
     setEditingId(p?.id ?? null); setMaterialId(p?.materialId ?? ""); setStartDate(p?.startDate ?? today); setDeadline(p?.deadline ?? ""); setRounds(p?.rounds ?? 1); setWeekdays(p?.weekdays ?? [0,1,2,3,4,5,6]); setError(""); setShowCreate(true);
     window.scrollTo({top:0,behavior:"smooth"});
   };
-  return <main className="min-h-screen bg-white text-[#29283a]">
+  return <main className="min-h-screen bg-[#F7F7F5] text-[#252824]">
     <div className="mx-auto max-w-5xl px-4 pb-16 pt-20 sm:px-8">
-      <header className="mb-7 flex flex-wrap items-end justify-between gap-4">
-        <div><p className="text-xs font-semibold tracking-[.22em] text-[#777099]">LEARNING STUDIO</p><h1 className="mt-2 text-3xl font-semibold tracking-tight sm:text-5xl">{t.title}</h1><p className="mt-3 text-sm leading-6 text-[#716f80]">{ui("学びたいものを、無理なく最後まで。","Make room for what you want to learn.")}</p></div>
-        <div className="flex flex-wrap gap-2"><Link href="/materials" className={button}>{t.manage}</Link><button className={primary} disabled={!user || loading} onClick={()=>openEditor()}>＋ {t.create}</button></div>
+      <header className="mb-6 border-b border-[#E5E5EA] pb-5">
+        <p className="text-[11px] font-bold tracking-[0.12em] text-[#68766D]">{t.subtitle}</p>
+        <h1 className="mt-1.5 text-[28px] font-bold tracking-tight sm:text-[32px]">{t.title}</h1>
+        <p className="mt-2 text-[13px] leading-6 text-[#8E8E93]">{ui("学びたいものを、無理なく最後まで。","Make room for what you want to learn.")}</p>
+        <div className="mt-4 flex flex-wrap items-center gap-2">
+          <Link href="/" className={button}>{ui("単語帳・デッキ","Decks")}</Link>
+          <Link href="/calendar" className={button}>{ui("学習カレンダー","Calendar")}</Link>
+          <Link href="/materials" className={button}>{t.manage}</Link>
+          <button className={`${primary} ml-auto`} disabled={!user || loading} onClick={()=>openEditor()}>＋ {t.create}</button>
+        </div>
       </header>
-      {error && <p role="alert" className="mb-4 rounded-xl border border-[#e8c9c3] p-4 text-sm text-[#964f43]">{error}</p>}
-      {!authReady || loading ? <p>{t.loading}</p> : !user ? <Link href="/login" className={button}>{t.login}</Link> : <>
-        <section className="mb-6 grid grid-cols-2 gap-3 rounded-2xl bg-[#f4f3f8] p-5 sm:grid-cols-3">
-          {[[t.pending,active.length],[t.completed,plans.filter(p=>p.status==="completed").length],[ui("登録教材","Materials"),materials.length]].map(([label,value])=><div key={label} className="rounded-xl bg-white p-4"><p className="text-xs text-[#716f80]">{label}</p><p className="mt-2 text-3xl font-semibold tabular-nums text-[#555075]">{value}</p></div>)}
+      {error && <p role="alert" className="mb-4 rounded-xl border border-[#E8C9C3] bg-white p-4 text-sm text-[#964F43]">{error}</p>}
+      {!authReady || loading ? <p className="text-sm text-[#8E8E93]">{t.loading}</p> : !user ? <Link href="/login" className={button}>{t.login}</Link> : <>
+        <section aria-label={ui("今日の計画","Today's plans")} className="mb-6 rounded-2xl border border-[#E2E8E4] bg-[#F4F7F4] p-5">
+          <p className="text-[11px] font-bold tracking-[0.12em] text-[#68766D]">{ui("今日の計画","TODAY'S PLANS")}</p>
+          {todayPlans.length === 0 ? <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
+            <p className="text-sm text-[#68766D]">{ui("今日の計画はありません。期間中の計画がここに出ます。","No plans cover today. Plans in their period will appear here.")}</p>
+            <button className={button} onClick={()=>openEditor()}>＋ {t.create}</button>
+          </div> : <div className="mt-3 grid gap-3">
+            {todayPlans.map(({ p, s }) => <div key={p.id} className="rounded-[14px] border border-[#E2E8E4] bg-white p-4">
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div className="min-w-0"><h3 className="break-words text-[15px] font-bold text-[#345640]">{p.deckName || "—"}</h3><p className="mt-0.5 text-xs text-[#8E8E93]">{p.startDate} → {p.deadline} · {ui("残り学習日","Study days left")} {s.left}</p></div>
+                <button className={button} onClick={()=>openEditor(p)}>{t.edit}</button>
+              </div>
+              {s.percent !== null ? <>
+                <div className="mt-3 h-2 overflow-hidden rounded-full bg-[#E9EEEA]" role="progressbar" aria-label={t.actual} aria-valuenow={s.percent}><div className="h-full rounded-full" style={{ width: `${s.percent}%`, background: "var(--anki-theme-color)" }} /></div>
+                <p className="mt-2 text-xs text-[#68766D]">{t.actual} {s.percent}% · {ui("残り","Remaining")} {s.remaining} {s.unit}{s.remaining !== null && s.left > 0 && p.rounds === 1 ? ` · ${ui("今日の目安","Today's pace")} ${Math.ceil(s.remaining / s.left)} ${s.unit}` : ""}</p>
+              </> : <p className="mt-3 text-xs text-[#8E8E93]">{ui("実績データなし（教材に学習範囲が記録されると、ここに進捗が出ます）","No progress data yet — it appears once study ranges are recorded in Materials.")}</p>}
+            </div>)}
+          </div>}
         </section>
-        {showCreate && <section className={`${panel} mb-7`}>
-          <div className="mb-5 flex items-center justify-between"><h2 className="text-xl font-semibold">{editingId?t.edit:t.create}</h2><button className={button} onClick={()=>setShowCreate(false)}>{t.cancel}</button></div>
+        {showCreate && <section className={`${panel} mb-6`}>
+          <div className="mb-5 flex items-center justify-between"><h2 className="text-lg font-bold">{editingId?t.edit:t.create}</h2><button className={button} onClick={()=>setShowCreate(false)}>{t.cancel}</button></div>
           <div className="grid gap-5 sm:grid-cols-2">
             <label className="text-sm sm:col-span-2">{t.material}<select className={field} value={materialId} onChange={e=>setMaterialId(e.target.value)}><option value="">{t.selectMaterial}</option>{materials.map(m=><option key={m.id} value={m.id}>{m.name} · {m.total} {m.type==="book"?t.unitBook:t.unitDeck}</option>)}</select></label>
             {!materials.length&&<Link href="/materials" className="text-sm underline sm:col-span-2">{t.noMaterials}</Link>}
@@ -575,28 +630,30 @@ export default function PlanPage() {
             <label className="text-sm">{t.deadline}<input className={field} type="date" min={startDate} value={deadline} onChange={e=>setDeadline(e.target.value)}/></label>
             <div className="flex flex-wrap gap-2 sm:col-span-2">{[7,14,30,90].map(n=><button key={n} type="button" className={button} onClick={()=>setDeadline(dateAfter(n))}>{n} {ui("日間","days")}</button>)}</div>
             <label className="text-sm">{t.rounds}<input className={field} type="number" min={1} max={100} value={rounds} onChange={e=>setRounds(Math.min(100,Math.max(1,Math.floor(Number(e.target.value)||1))))}/></label>
-            <div className="sm:col-span-2"><p className="mb-2 text-sm">{t.days}</p><div className="flex flex-wrap gap-2">{weekdayLabels.map((l,i)=><button key={i} aria-pressed={weekdays.includes(i)} onClick={()=>toggleWeekday(i)} className={weekdays.includes(i)?primary:button}>{l}</button>)}</div><div className="mt-3 flex flex-wrap gap-2"><button className={button} onClick={()=>setWeekdays([0,1,2,3,4,5,6])}>{ui("毎日","Every day")}</button><button className={button} onClick={()=>setWeekdays([0,1,2,3,4])}>{ui("平日","Weekdays")}</button><button className={button} onClick={()=>setWeekdays([5,6])}>{ui("週末","Weekend")}</button></div></div>
-            {selectedMaterial&&<div className="rounded-xl bg-[#f4f3f8] p-5 sm:col-span-2"><p className="text-xs text-[#716f80]">{ui("計画プレビュー・保存前に確認","Plan preview")}</p><p className="mt-2 text-2xl font-semibold">{previewDays?Math.ceil(selectedMaterial.total*rounds/previewDays):"—"} <span className="text-sm font-normal">{selectedMaterial.type==="book"?t.unitBook:t.unitDeck} / {ui("学習日","study day")}</span></p><p className="mt-2 text-sm">{previewDays} {t.studyDays} · {selectedMaterial.total*rounds} {ui("延べ学習量","total items")}</p></div>}
+            <div className="sm:col-span-2"><p className="mb-2 text-sm">{t.days}</p><div className="flex flex-wrap gap-2">{weekdayLabels.map((l,i)=>{const on=weekdays.includes(i);return <button key={i} aria-pressed={on} onClick={()=>toggleWeekday(i)} className={on?"inline-flex items-center justify-center rounded-[10px] border border-transparent px-4 py-2.5 text-sm font-semibold text-white":button} style={on?themeBtn:undefined}>{l}</button>;})}</div><div className="mt-3 flex flex-wrap gap-2"><button className={button} onClick={()=>setWeekdays([0,1,2,3,4,5,6])}>{ui("毎日","Every day")}</button><button className={button} onClick={()=>setWeekdays([0,1,2,3,4])}>{ui("平日","Weekdays")}</button><button className={button} onClick={()=>setWeekdays([5,6])}>{ui("週末","Weekend")}</button></div></div>
+            {selectedMaterial&&<div className="rounded-[14px] border border-[#E2E8E4] bg-[#F4F7F4] p-5 sm:col-span-2"><p className="text-xs text-[#68766D]">{ui("計画プレビュー・保存前に確認","Plan preview")}</p><p className="mt-2 text-2xl font-bold">{previewDays?Math.ceil(selectedMaterial.total*rounds/previewDays):"—"} <span className="text-sm font-normal">{selectedMaterial.type==="book"?t.unitBook:t.unitDeck} / {ui("学習日","study day")}</span></p><p className="mt-2 text-sm text-[#68766D]">{previewDays} {t.studyDays} · {selectedMaterial.total*rounds} {ui("延べ学習量","total items")}</p></div>}
           </div><button className={`${primary} mt-5`} disabled={!selectedMaterial||!previewDays||selectedMaterial.total<=0} onClick={createPlan}>{editingId?ui("変更を保存","Save changes"):t.save}</button>
         </section>}
-        <section><div className="mb-4 flex flex-wrap items-center justify-between gap-3"><h2 className="text-xl font-semibold">{t.plans}</h2><div className="flex flex-wrap gap-2">{(["pending","completed","postponed","all"] as const).map(f=><button key={f} aria-pressed={filter===f} onClick={()=>setFilter(f)} className={filter===f?primary:button}>{f==="all"?ui("すべて","All"):t[f]}</button>)}</div></div>
-          {!visible.length?<div className={`${panel} text-center`}><p className="text-sm text-[#716f80]">{t.noPlans}</p><button className={`${button} mt-4`} onClick={()=>openEditor()}>＋ {t.create}</button></div>:<div className="grid gap-4 lg:grid-cols-2">{visible.map(p=>{
-            const m=materials.find(x=>x.id===p.materialId); const total=p.totalItems; const unit=m?.type==="deck"?t.unitDeck:t.unitBook;
-            const covered=m?Math.min(total,getCoveredCount(m.studyRanges.map(r=>({...r,end:Math.min(r.end,total)})))):null;
-            const percent=covered!==null&&total>0?Math.round(100*covered/total):null;
-            const remaining=covered===null?null:Math.max(0,total-covered);
-            const days=countStudyDays(p.startDate,p.deadline,p.weekdays); const left=countStudyDays(today>p.startDate?today:p.startDate,p.deadline,p.weekdays);
-            const target=getPlannedPercent(p); const status=p.status??"pending";
-            return <article key={p.id} className={panel}><div className="flex items-start justify-between gap-3"><div className="min-w-0"><p className="text-xs text-[#777099]">{m?.language||"—"} · {m?t.linked:t.unlinked}</p><h3 className="mt-2 break-words text-lg font-semibold">{p.deckName||"—"}</h3><p className="mt-1 text-xs text-[#716f80]">{p.startDate} → {p.deadline}</p></div><span className="shrink-0 rounded-lg bg-[#f4f3f8] px-2 py-1 text-xs">{t[status]}</span></div>
-            <div className="mt-5 flex items-end justify-between gap-2"><div><p className="text-xs text-[#716f80]">{ui("残り（1周目）","Remaining · first round")}</p><p className="mt-1 text-3xl font-semibold tabular-nums text-[#555075]">{remaining??"—"} <span className="text-sm font-normal">{unit}</span></p></div><div className="text-right"><p className="text-xs text-[#716f80]">{ui("残り学習日","Study days left")}</p><p className="text-xl font-semibold tabular-nums">{left}</p></div></div>
-            <div className="mt-5 space-y-3">{[[t.actual,percent,"#70658e"],[t.planned,target,"#a6b5a1"]].map(([label,value,color])=><div key={String(label)}><div className="mb-1 flex justify-between text-xs"><span>{label}</span><span>{value===null?"—":`${value}%`}</span></div><div className="h-2 rounded-full bg-[#eeedf1]" role="progressbar" aria-label={String(label)} aria-valuenow={typeof value==="number"?value:undefined}><div className="h-full rounded-full" style={{width:`${value??0}%`,background:String(color)}}/></div></div>)}</div>
-            <p className="mt-3 text-xs leading-5 text-[#716f80]">{t.firstRound} · {ui("予定は計画全体の経過率。実績は教材の記録範囲。","Plan progress is elapsed schedule; actual is recorded coverage.")}</p>
-            <div className="mt-4 grid grid-cols-2 gap-2 rounded-xl bg-[#f7f7f9] p-3 text-sm"><div><p className="text-xs text-[#716f80]">{t.total} · {t.rounds}</p><p>{total} {unit} × {p.rounds}</p></div><div><p className="text-xs text-[#716f80]">{t.daily} · {ui("当初","Original")}</p><p>{days?Math.ceil(total*p.rounds/days):"—"} {unit}</p></div>{remaining!==null&&left>0&&p.rounds===1&&status==="pending"&&<div className="col-span-2"><p className="text-xs text-[#716f80]">{ui("今からの目安","Adjusted pace")}</p><p>{Math.ceil(remaining/left)} {unit} / {ui("学習日","study day")}</p></div>}</div>
-            <div className="mt-4 flex flex-wrap items-center gap-2"><Link className={primary} href="/materials">{t.manage} ↗</Link><button className={button} onClick={()=>openEditor(p)}>{t.edit}</button><select aria-label={t.status} className={button} value={status} onChange={e=>updateStatus(p.id,e.target.value as PlanStatus)}><option value="pending">{t.pending}</option><option value="completed">{t.completed}</option><option value="postponed">{t.postponed}</option></select><button className="ml-auto px-2 py-2 text-xs text-[#a06b64]" onClick={()=>deletePlan(p.id)}>{t.delete}</button></div></article>;
+        <section className="mb-6 grid grid-cols-3 gap-3">
+          {[[t.pending,active.length],[t.completed,plans.filter(p=>p.status==="completed").length],[ui("登録教材","Materials"),materials.length]].map(([label,value])=><div key={label} className="rounded-[14px] border border-[#E5E5EA] bg-white p-4"><p className="text-xs text-[#858780]">{label}</p><p className="mt-1.5 text-[28px] font-bold leading-none tabular-nums" style={{color:"var(--anki-theme-dark)"}}>{value}</p></div>)}
+        </section>
+        <section><div className="mb-4 flex flex-wrap items-center justify-between gap-3"><h2 className="text-lg font-bold">{t.plans}</h2><div className="inline-flex flex-wrap gap-1 rounded-full bg-[#EDEFEA] p-1">{(["pending","completed","postponed","all"] as const).map(f=>{const on=filter===f;return <button key={f} aria-pressed={on} onClick={()=>setFilter(f)} className={`rounded-full px-4 py-2 text-sm font-semibold ${on?"bg-white shadow-sm":"text-[#716F80] hover:text-[#252824]"}`} style={on?{color:"var(--anki-theme-dark)"}:undefined}>{f==="all"?ui("すべて","All"):t[f]}</button>;})}</div></div>
+          {!visible.length?<div className={`${panel} text-center`}><p className="text-sm text-[#8E8E93]">{t.noPlans}</p><button className={`${button} mt-4`} onClick={()=>openEditor()}>＋ {t.create}</button></div>:<div className="grid gap-4 lg:grid-cols-2">{visible.map(p=>{
+            const s = planStats(p); const { m, total, unit, percent, remaining, days, left, target, status } = s;
+            return <article key={p.id} className={panel}><div className="flex items-start justify-between gap-3"><div className="min-w-0"><p className="text-xs text-[#68766D]">{m?.language||"—"} · {m?t.linked:t.unlinked}</p><h3 className="mt-2 break-words text-lg font-bold">{p.deckName||"—"}</h3><p className="mt-1 text-xs text-[#8E8E93]">{p.startDate} → {p.deadline}</p></div><span className="shrink-0 rounded-lg px-2 py-1 text-xs font-semibold" style={statusBadge(status)}>{t[status]}</span></div>
+            {s.overdue && <p className="mt-3 rounded-[10px] bg-[#FBF1E8] px-3 py-2 text-xs font-semibold text-[#9C6642]">{ui("期限を過ぎています","Past the deadline")} · {ui(`「${t.edit}」から期限を直せます`,`You can update the deadline via "${t.edit}".`)}</p>}
+            <div className="mt-5 flex items-end justify-between gap-2"><div><p className="text-xs text-[#858780]">{ui("残り（1周目）","Remaining · first round")}</p><p className="mt-1 text-3xl font-bold tabular-nums" style={{color:"var(--anki-theme-dark)"}}>{remaining??"—"} <span className="text-sm font-normal text-[#858780]">{unit}</span></p></div><div className="text-right"><p className="text-xs text-[#858780]">{ui("残り学習日","Study days left")}</p><p className="text-xl font-bold tabular-nums">{left}</p></div></div>
+            <div className="mt-5 space-y-3">
+              {percent !== null ? <div><div className="mb-1 flex justify-between text-xs"><span>{t.actual}</span><span className="tabular-nums">{percent}%</span></div><div className="h-2 rounded-full bg-[#E9EEEA]" role="progressbar" aria-label={t.actual} aria-valuenow={percent}><div className="h-full rounded-full" style={{width:`${percent}%`,background:"var(--anki-theme-color)"}}/></div></div> : <p className="text-xs text-[#8E8E93]">{ui("実績データなし（教材に学習範囲が記録されると、ここに進捗が出ます）","No progress data yet — it appears once study ranges are recorded in Materials.")}</p>}
+              <div><div className="mb-1 flex justify-between text-xs"><span>{t.planned}</span><span className="tabular-nums">{target}%</span></div><div className="h-2 rounded-full bg-[#E9EEEA]" role="progressbar" aria-label={t.planned} aria-valuenow={target}><div className="h-full rounded-full" style={{width:`${target}%`,background:"#B9C4BB"}}/></div></div>
+            </div>
+            <p className="mt-3 text-xs leading-5 text-[#8E8E93]">{t.firstRound} · {ui("予定は計画全体の経過率。実績は教材の記録範囲。","Plan progress is elapsed schedule; actual is recorded coverage.")}</p>
+            <div className="mt-4 grid grid-cols-2 gap-2 rounded-[14px] border border-[#E2E8E4] bg-[#F7F7F5] p-3 text-sm"><div><p className="text-xs text-[#858780]">{t.total} · {t.rounds}</p><p>{total} {unit} × {p.rounds}</p></div><div><p className="text-xs text-[#858780]">{t.daily} · {ui("当初","Original")}</p><p>{days?Math.ceil(total*p.rounds/days):"—"} {unit}</p></div>{remaining!==null&&left>0&&p.rounds===1&&status==="pending"&&<div className="col-span-2"><p className="text-xs text-[#858780]">{ui("今からの目安","Adjusted pace")}</p><p>{Math.ceil(remaining/left)} {unit} / {ui("学習日","study day")}</p></div>}</div>
+            <div className="mt-4 flex flex-wrap items-center gap-2"><Link className={primary} href="/materials">{t.manage} ↗</Link><button className={button} onClick={()=>openEditor(p)}>{t.edit}</button><select aria-label={t.status} className={button} value={status} onChange={e=>updateStatus(p.id,e.target.value as PlanStatus)}><option value="pending">{t.pending}</option><option value="completed">{t.completed}</option><option value="postponed">{t.postponed}</option></select><button className="ml-auto px-2 py-2 text-xs text-[#A06B64]" onClick={()=>deletePlan(p.id)}>{t.delete}</button></div></article>;
           })}</div>}
         </section>
       </>}
-      <footer className="mt-8 text-xs text-[#716f80]">{ui("計画はこのブラウザに保存されます。教材の学習範囲はFirebaseから読み込みます。","Plans are saved in this browser. Material ranges are loaded from Firebase.")}</footer>
+      <footer className="mt-8 text-xs text-[#8E8E93]">{ui("計画はこのブラウザに保存されます。教材の学習範囲はFirebaseから読み込みます。","Plans are saved in this browser. Material ranges are loaded from Firebase.")}</footer>
     </div>
   </main>;
 }
