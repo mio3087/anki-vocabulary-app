@@ -10,6 +10,7 @@ import {
   deleteDoc,
   doc,
   getDocs,
+  getDoc,
     setDoc,
   runTransaction,
 } from "firebase/firestore";
@@ -26,6 +27,86 @@ type LearningStatus =
   | "learned"
   | "perfect"
   | "unlearned";
+
+
+const themeUnlocks = [
+  { level: 1, color: "#718675", name: "セージグリーン" },
+  { level: 2, color: "#5B7DA3", name: "そらいろブルー" },
+  { level: 3, color: "#B0714F", name: "テラコッタ" },
+  { level: 5, color: "#7A6BA5", name: "ゆうぐれパープル" },
+  { level: 8, color: "#C29A3B", name: "はちみつゴールド" },
+  { level: 12, color: "#8C4A5E", name: "ボルドー" },
+  { level: 20, color: "#44546A", name: "よるそらネイビー" },
+] as const;
+
+const levelTitles = [
+  { level: 1, title: "ことばの旅人" },
+  { level: 2, title: "ことばの探検家" },
+  { level: 3, title: "ことばの収集家" },
+  { level: 5, title: "ことばの語り部" },
+  { level: 8, title: "ことばの錬金術師" },
+  { level: 12, title: "ことばの賢者" },
+  { level: 20, title: "ことばの達人" },
+  { level: 30, title: "ことばの伝説" },
+] as const;
+
+function learnerTitle(level: number): string {
+  let title: string = levelTitles[0].title;
+  for (const item of levelTitles) {
+    if (level >= item.level) title = item.title;
+  }
+  return title;
+}
+
+// 今日のひと塗り：コスメのシェード名風ごほうびプール（24色）
+const shadePool = [
+  { id: "sakuranbo", name: "朝のさくらんぼ", color: "#D94F5C", phrase: "今天也要闪闪发光。", phraseJa: "今日もキラキラ輝こう（中国語）" },
+  { id: "terracotta", name: "夕焼けテラコッタ", color: "#C96F4A", phrase: "Poco a poco, se llega lejos.", phraseJa: "少しずつ、遠くまで行ける（スペイン語）" },
+  { id: "plum", name: "真夜中のプラム", color: "#6E3B5C", phrase: "Un petit pas chaque jour.", phraseJa: "毎日小さな一歩を（フランス語）" },
+  { id: "honey-milk", name: "蜂蜜ミルク", color: "#E3B959", phrase: "Gut Ding will Weile haben.", phraseJa: "いいものには時間がかかる（ドイツ語）" },
+  { id: "mint", name: "雨上がりのミント", color: "#7FBFA5", phrase: "Chi va piano, va sano e va lontano.", phraseJa: "ゆっくり行く人は、健やかに遠くまで行く（イタリア語）" },
+  { id: "pearl", name: "初雪のパール", color: "#EDEAE4", phrase: "오늘도 수고했어.", phraseJa: "今日もお疲れさま（韓国語）" },
+  { id: "rose-tea", name: "ローズティー", color: "#C98A94", phrase: "Small steps every day.", phraseJa: "毎日小さな一歩を（英語）" },
+  { id: "soda", name: "青空ソーダ", color: "#6FA8C9", phrase: "慢慢来，比较快。", phraseJa: "ゆっくり来よう、その方が速い（中国語）" },
+  { id: "sakura-milk", name: "さくらミルク", color: "#F2C4CE", phrase: "Hoy es un buen día para empezar.", phraseJa: "今日は始めるのにいい日（スペイン語）" },
+  { id: "caramel", name: "焼きたてキャラメル", color: "#B97F3F", phrase: "C'est en forgeant qu'on devient forgeron.", phraseJa: "習うより慣れよ（フランス語）" },
+  { id: "yomogi", name: "森のよもぎ", color: "#7A8B4F", phrase: "Übung macht den Meister.", phraseJa: "練習が名人を作る（ドイツ語）" },
+  { id: "lavender", name: "星屑ラベンダー", color: "#9B8EC4", phrase: "Goccia a goccia si fa il mare.", phraseJa: "一滴ずつ集まって海になる（イタリア語）" },
+  { id: "peach", name: "ピーチシャーベット", color: "#F4A988", phrase: "천천히 해도 괜찮아.", phraseJa: "ゆっくりでも大丈夫（韓国語）" },
+  { id: "navy", name: "深海ネイビー", color: "#3E5C76", phrase: "One word at a time.", phraseJa: "一度にひとつの言葉を（英語）" },
+  { id: "jam", name: "いちごジャム", color: "#B83A4B", phrase: "每天进步一点点。", phraseJa: "毎日少しずつ進歩する（中国語）" },
+  { id: "lemon", name: "レモンスカッシュ", color: "#E8D44D", phrase: "Sin prisa, pero sin pausa.", phraseJa: "急がずに、でも止まらずに（スペイン語）" },
+  { id: "sumire", name: "すみれシロップ", color: "#7C6AAE", phrase: "Petit à petit, l'oiseau fait son nid.", phraseJa: "少しずつ、鳥は巣を作る（フランス語）" },
+  { id: "matcha", name: "抹茶ラテ", color: "#A9BC8E", phrase: "Jeder Tag ist ein neuer Anfang.", phraseJa: "毎日が新しい始まり（ドイツ語）" },
+  { id: "coral", name: "夕凪コーラル", color: "#F08A6B", phrase: "Il meglio deve ancora venire.", phraseJa: "一番いいことはこれからやって来る（イタリア語）" },
+  { id: "cafe", name: "黒糖カフェオレ", color: "#8A6A52", phrase: "조금씩, 꾸준히.", phraseJa: "少しずつ、着実に（韓国語）" },
+  { id: "berry", name: "月夜のベリー", color: "#5C4A72", phrase: "A little shine goes a long way.", phraseJa: "小さな輝きが遠くまで届く（英語）" },
+  { id: "momo", name: "白桃ムース", color: "#F6D9C8", phrase: "今天的努力，明天的礼物。", phraseJa: "今日の努力は、明日の贈り物（中国語）" },
+  { id: "kinmokusei", name: "金木犀ハニー", color: "#DFA32E", phrase: "Quien persevera, alcanza.", phraseJa: "粘り強く続ける人が手に入れる（スペイン語）" },
+  { id: "asatsuyu", name: "透明な朝露", color: "#BFE3DD", phrase: "Le soleil brille pour tout le monde.", phraseJa: "太陽はみんなのために輝く（フランス語）" },
+] as const;
+
+type ShadeEntry = { id: string; date: string };
+
+// アバターの着せ替え：レベルで解放されるアクセサリー
+const accessoryUnlocks = [
+  { level: 1, emoji: "🌸", name: "さくらの花びら" },
+  { level: 2, emoji: "⭐", name: "ほしのチャーム" },
+  { level: 3, emoji: "🎀", name: "リボン" },
+  { level: 5, emoji: "🍓", name: "いちご" },
+  { level: 8, emoji: "👑", name: "小さな王冠" },
+  { level: 12, emoji: "💎", name: "宝石" },
+  { level: 20, emoji: "🦋", name: "ちょうちょ" },
+] as const;
+
+function localTodayString(): string {
+  const now = new Date();
+  return [
+    now.getFullYear(),
+    String(now.getMonth() + 1).padStart(2, "0"),
+    String(now.getDate()).padStart(2, "0"),
+  ].join("-");
+}
 
 type Card = {
   id: string;
@@ -381,6 +462,12 @@ export default function Page() {
   const editCameraInputRef = useRef<HTMLInputElement | null>(null);
 
   const [authUser, setAuthUser] = useState<User | null>(null);
+  const [lifeState, setLifeState] = useState<{ xp: number; coins: number; lastStudyDate?: string } | null>(null);
+  const [themeColor, setThemeColorState] = useState<string>("#718675");
+  const [shadeCollection, setShadeCollection] = useState<ShadeEntry[]>([]);
+  const [shadeLastClaim, setShadeLastClaim] = useState<string>("");
+  const [drawnShadeId, setDrawnShadeId] = useState<string>("");
+  const [avatarAccessory, setAvatarAccessory] = useState<string>("");
   const [authReady, setAuthReady] = useState(false);
   // 【完全版で整理】cognitive-analytics連携は型不一致でビルドを落としていたため取り外した。学習記録は studyRecords が担う。
   const [deckQuery, setDeckQuery] = useState("");
@@ -552,6 +639,99 @@ export default function Page() {
       setAuthReady(true);
     });
   }, []);
+
+  useEffect(() => {
+    const saved = localStorage.getItem("anki-theme-color");
+    if (saved && /^#[0-9a-fA-F]{6}$/.test(saved)) setThemeColorState(saved);
+  }, []);
+
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem("anki-shade-collection");
+      if (raw) {
+        const parsed = JSON.parse(raw) as ShadeEntry[];
+        if (Array.isArray(parsed)) {
+          setShadeCollection(parsed.filter((e) => e && typeof e.id === "string" && typeof e.date === "string"));
+        }
+      }
+      setShadeLastClaim(localStorage.getItem("anki-shade-last-claim") || "");
+      setAvatarAccessory(localStorage.getItem("anki-avatar-accessory") || "");
+    } catch {
+      // 読み込みに失敗しても学習機能には影響させない
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!authUser) {
+      setLifeState(null);
+      return;
+    }
+    let cancelled = false;
+    (async () => {
+      try {
+        const snap = await getDoc(doc(db, "users", authUser.uid, "ankiLife", "state"));
+        if (cancelled) return;
+        setLifeState(
+          snap.exists()
+            ? {
+                xp: Number(snap.data()?.xp || 0),
+                coins: Number(snap.data()?.coins || 0),
+                lastStudyDate: typeof snap.data()?.lastStudyDate === "string" ? snap.data()?.lastStudyDate : undefined,
+              }
+            : { xp: 0, coins: 0 }
+        );
+      } catch (error) {
+        console.error("XP読み込みエラー:", error);
+        if (!cancelled) setLifeState(null);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [authUser]);
+
+  const applyThemeColor = (color: string) => {
+    try {
+      localStorage.setItem("anki-theme-color", color);
+    } catch {
+      // 保存できなくても即時反映は行う
+    }
+    document.documentElement.style.setProperty("--anki-theme-color", color);
+    setThemeColorState(color);
+  };
+
+  const claimDailyShade = () => {
+    const today = localTodayString();
+    if (shadeLastClaim === today) return;
+    const ownedIds = new Set(shadeCollection.map((e) => e.id));
+    const unowned = shadePool.filter((s) => !ownedIds.has(s.id));
+    const candidates = unowned.length > 0 ? unowned : [...shadePool];
+    const picked = candidates[Math.floor(Math.random() * candidates.length)];
+    const nextCollection = [...shadeCollection, { id: picked.id, date: today }];
+    setShadeCollection(nextCollection);
+    setShadeLastClaim(today);
+    setDrawnShadeId(picked.id);
+    try {
+      localStorage.setItem("anki-shade-collection", JSON.stringify(nextCollection));
+      localStorage.setItem("anki-shade-last-claim", today);
+    } catch {
+      // 保存できなくても今回の表示は行う
+    }
+  };
+
+  const equipAccessory = (emoji: string) => {
+    setAvatarAccessory(emoji);
+    try {
+      if (emoji) {
+        localStorage.setItem("anki-avatar-accessory", emoji);
+      } else {
+        localStorage.removeItem("anki-avatar-accessory");
+      }
+    } catch {
+      // 保存できなくても今回の表示は行う
+    }
+    window.dispatchEvent(new Event("anki-accessory-changed"));
+  };
 
   useEffect(() => {
     let cancelled = false;
@@ -1848,7 +2028,7 @@ if (sessionUid && auth.currentUser?.uid === sessionUid && studySessionId && tota
     setRewardSaveStatus("success");
     setRewardEarnedXp(rewardResult.xp);
     setRewardEarnedCoins(rewardResult.coins);
-    setRewardSaveMessage(rewardResult.alreadyGranted ? "この学習のXP・コインは付与済みです（二重付与なし）。" : "Anki Lifeへの保存が完了しました。");
+    setRewardSaveMessage(rewardResult.alreadyGranted ? "この学習のXP・コインは付与済みです（二重付与なし）。" : "XP・コインを保存しました。");
   } catch (error) {
     console.error("Anki Life報酬付与エラー:", error);
     setRewardSaveStatus("failed");
@@ -2211,7 +2391,7 @@ if (deckSaveErrorsRef.current.length > 0) {
               {rewardSaveStatus === "success" ? `+${rewardEarnedXp} XP` : rewardSaveStatus === "failed" ? `獲得予定 +${summary.total * 10} XP（未保存）` : "+0 XP"}
             </strong>
             <div style={{ fontSize: 12, color: "#66766A", marginTop: 4 }}>
-              {rewardSaveStatus === "success" ? `Anki Lifeに反映済み / +${rewardEarnedCoins} コイン` : rewardSaveStatus === "failed" ? "Firebaseへの保存に失敗したため、まだ加算されていません" : "報酬なし"}
+              {rewardSaveStatus === "success" ? `反映済み / +${rewardEarnedCoins} コイン` : rewardSaveStatus === "failed" ? "Firebaseへの保存に失敗したため、まだ加算されていません" : "報酬なし"}
             </div>
           </div>
           <div role="status" style={{ marginTop: 12, padding: 14, borderRadius: 12, background: studyRecordSaveStatus === "saved" ? "#F1F5F1" : studyRecordSaveStatus === "empty" ? "#F7F7F2" : "#FFF1EE", border: `1px solid ${studyRecordSaveStatus === "saved" ? "#C9DCCC" : "#F0C6BD"}` }}>
@@ -2219,7 +2399,7 @@ if (deckSaveErrorsRef.current.length > 0) {
             {studyRecordSaveStatus === "failed" && <div style={{ marginTop: 8 }}><button type="button" onClick={() => void retrySaveStudyRecord()} style={{ ...primaryButtonStyle, padding: "12px 16px" }}>学習データを再保存</button></div>}
           </div>
           <div role="status" style={{ marginTop: 12, padding: 14, borderRadius: 12, background: rewardSaveStatus === "success" ? "#F1F5F1" : "#FFF1EE", border: `1px solid ${rewardSaveStatus === "success" ? "#C9DCCC" : "#F0C6BD"}` }}>
-            <strong>{rewardSaveStatus === "success" ? `⭐ +${rewardEarnedXp} XP / 🪙 +${rewardEarnedCoins} コイン` : rewardSaveStatus === "failed" ? "⚠️ Anki Lifeへの報酬保存に失敗" : "報酬なし"}</strong>
+            <strong>{rewardSaveStatus === "success" ? `⭐ +${rewardEarnedXp} XP / 🪙 +${rewardEarnedCoins} コイン` : rewardSaveStatus === "failed" ? "⚠️ XP・コインの保存に失敗" : "報酬なし"}</strong>
             <div style={{ marginTop: 5, fontSize: 13, whiteSpace: "pre-wrap" }}>{rewardSaveMessage || "回答数が0件のため報酬はありません。"}</div>
           </div>
           {rewardSaveStatus === "failed" && <button type="button" disabled={rewardBusy} onClick={() => void retryRewardRef.current?.()} style={{ ...primaryButtonStyle, marginTop: 12 }}>{rewardBusy ? "保存中…" : "XP・コインを再保存"}</button>}
@@ -2702,21 +2882,7 @@ if (deckSaveErrorsRef.current.length > 0) {
 
               <div style={{ display: "flex", gap: "8px" }}>
 
-                <a
-  href="/anki-life"
-  style={{
-    ...secondaryButtonStyle,
-    textDecoration: "none",
-    display: "inline-flex",
-    alignItems: "center",
-    gap: "5px",
-    background: "#EDF4EA",
-    borderColor: "#D7E5D4",
-    color: "#49664F",
-  }}
->
-  🐣 Anki Life
-</a>
+
                 <button
                   onClick={saveCard}
                   style={{ ...primaryButtonStyle, flex: 1 }}
@@ -2956,6 +3122,33 @@ if (deckSaveErrorsRef.current.length > 0) {
 
         </div>
 
+<section style={{ marginTop: 18, padding: 16, border: "1px solid #E5E5EA", borderRadius: 16, background: "#FFFFFF" }}>
+          <strong style={{ display: "block", marginBottom: 10 }}>学習モード</strong>
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: 8 }}>
+            {([ ["50", "⚡ 50秒"], ["unlimited", "∞ 無制限チャレンジ"], ["normal", "通常学習"] ] as const).map(([value, label]) => (
+              <button key={value} type="button" data-observe={`モード：${label}`} onClick={() => startStudy(value)}
+                style={{ ...secondaryButtonStyle, padding: 12, gridColumn: value === "normal" ? "1 / -1" : undefined, border: challengeMode === value ? "2px solid #718675" : "1px solid #E5E5EA", background: challengeMode === value ? "#F1F5F1" : "white" }}>
+                {label}
+              </button>
+            ))}
+          </div>
+          <p style={{ fontSize: 12, color: "#777", marginBottom: 0 }}>ボタンを押すとすぐに開始します。通常学習はタイムアタックなしで、通常学習として記録します。無制限チャレンジは従来のQuick Challengeとして記録します。</p>
+        </section>
+        <button
+          data-observe="学習開始" onClick={() => startStudy(challengeMode)}
+          style={{
+            ...primaryButtonStyle,
+            width: "100%",
+            marginTop: "12px",
+            padding: "16px",
+            fontSize: "16px",
+          }}
+        >
+          {tx("deck.start")}
+        </button>
+
+<details style={{ marginTop: "18px", border: "1px solid #E5E5EA", borderRadius: "14px", background: "#FFFFFF", padding: "14px 16px" }}>
+          <summary style={{ cursor: "pointer", fontWeight: 700, fontSize: "14px" }}>詳細設定・管理（必要な時だけ）</summary>
         <div
           style={{
             marginTop: "16px",
@@ -3182,30 +3375,7 @@ if (deckSaveErrorsRef.current.length > 0) {
           </div>
         </section>
 
-        <section style={{ marginTop: 18, padding: 16, border: "1px solid #E5E5EA", borderRadius: 16, background: "#FFFFFF" }}>
-          <strong style={{ display: "block", marginBottom: 10 }}>学習モード</strong>
-          <div style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: 8 }}>
-            {([ ["50", "⚡ 50秒"], ["unlimited", "∞ 無制限チャレンジ"], ["normal", "通常学習"] ] as const).map(([value, label]) => (
-              <button key={value} type="button" data-observe={`モード：${label}`} onClick={() => startStudy(value)}
-                style={{ ...secondaryButtonStyle, padding: 12, gridColumn: value === "normal" ? "1 / -1" : undefined, border: challengeMode === value ? "2px solid #718675" : "1px solid #E5E5EA", background: challengeMode === value ? "#F1F5F1" : "white" }}>
-                {label}
-              </button>
-            ))}
-          </div>
-          <p style={{ fontSize: 12, color: "#777", marginBottom: 0 }}>ボタンを押すとすぐに開始します。通常学習はタイムアタックなしで、通常学習として記録します。無制限チャレンジは従来のQuick Challengeとして記録します。</p>
-        </section>
-        <button
-          data-observe="学習開始" onClick={() => startStudy(challengeMode)}
-          style={{
-            ...primaryButtonStyle,
-            width: "100%",
-            marginTop: "12px",
-            padding: "16px",
-            fontSize: "16px",
-          }}
-        >
-          {tx("deck.start")}
-        </button>
+        
 
         <div style={{ display: "flex", gap: "10px", marginTop: "10px" }}>
           <input
@@ -3230,6 +3400,7 @@ if (deckSaveErrorsRef.current.length > 0) {
             + {tx("deck.addWord")}
           </button>
         </div>
+        </details>
 
         {showCardForm && (
           <section
@@ -3564,8 +3735,220 @@ if (deckSaveErrorsRef.current.length > 0) {
 
       </header>
 
+      {(() => {
+        const nowDate = new Date();
+        const dayIndex = Math.floor(Date.UTC(nowDate.getFullYear(), nowDate.getMonth(), nowDate.getDate()) / 86400000);
+        const focusOptions = [
+          { label: "⚡ 50秒チャレンジ", filter: "all", description: "いつもの50秒で、サクッと1セット" },
+          { label: "🎯 苦手だけ復習", filter: "weak", description: "苦手な単語だけを集中して" },
+          { label: "🌱 新しい単語", filter: "unlearned", description: "まだ見ていない単語に出会う" },
+          { label: "🔁 間違えた単語だけ", filter: "mistakes", description: "まちがえた単語をもう一度" },
+        ] as const;
+        const focus = focusOptions[dayIndex % focusOptions.length];
+        const candidates = decks.filter((d) => d.cards.length > 0);
+        const recommended =
+          candidates.find((d) =>
+            d.cards.some((c) => {
+              const s = c.learningStatus ?? "unlearned";
+              return s !== "learned" && s !== "perfect";
+            })
+          ) ?? candidates[0];
+        const countFor = (f: string): number => {
+          if (!recommended) return 0;
+          if (f === "all") return recommended.cards.length;
+          if (f === "mistakes") return getMistakeCards(recommended, "all").length;
+          return recommended.cards.filter((c) => (c.learningStatus ?? "unlearned") === f).length;
+        };
+        const focusCount = countFor(focus.filter);
+        const activeFocus = focusCount > 0 ? focus : focusOptions[0];
+        const activeFilter: "all" | "unlearned" | "weak" | "mistakes" =
+          focusCount > 0 ? focus.filter : "all";
+        const xp = lifeState?.xp ?? 0;
+        const coins = lifeState?.coins ?? 0;
+        const level = Math.floor(xp / 100) + 1;
+        const xpInLevel = xp % 100;
+        return (
+          <section style={{ margin: "0 0 16px", padding: "20px", border: "1px solid #E2E8E4", borderRadius: "16px", background: "#F4F7F4" }}>
+            <p style={{ margin: 0, fontSize: "11px", fontWeight: 700, letterSpacing: "0.12em", color: "#68766D" }}>今日の学習</p>
+            {recommended ? (
+              <>
+                <div style={{ marginTop: "10px", fontSize: "15px", fontWeight: 700, color: "#345640" }}>
+                  今日のおすすめ：{activeFocus.label}
+                </div>
+                <p style={{ margin: "5px 0 0", fontSize: "13px", color: "#68766D" }}>{activeFocus.description}</p>
+                <button
+                  type="button"
+                  data-observe="今日のおすすめデッキを開く"
+                  onClick={() => {
+                    autoStartRef.current = true;
+                    setCurrentDeck(recommended.name);
+                    setSpeechLanguage(recommended.language);
+                    setStudyStatusFilter(activeFilter);
+                    setDeckOpen(true);
+                  }}
+                  style={{ ...primaryButtonStyle, width: "100%", marginTop: "14px", padding: "16px", fontSize: "16px", background: "var(--anki-theme-color)" }}
+                >
+                  ▶ {recommended.name} をはじめる（{recommended.cards.length.toLocaleString()}語）
+                </button>
+              </>
+            ) : (
+              <p style={{ margin: "10px 0 0", fontSize: "13px", color: "#68766D" }}>デッキを追加すると、ここからすぐ学習をはじめられます。</p>
+            )}
+            {lifeState && (
+              <div style={{ marginTop: "18px", padding: "16px", border: "1px solid #E2E8E4", borderRadius: "14px", background: "#FFFFFF" }}>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: "8px", flexWrap: "wrap" }}>
+                  <strong style={{ fontSize: "16px" }}>⭐ Lv.{level} {learnerTitle(level)}</strong>
+                  <span style={{ fontSize: "13px", color: "#68766D" }}>{xp.toLocaleString()} XP ・ 🪙 {coins.toLocaleString()} コイン</span>
+                </div>
+                <div role="progressbar" aria-label="次のレベルまでの進捗" aria-valuenow={xpInLevel} aria-valuemin={0} aria-valuemax={100} style={{ height: "8px", background: "#E9EEEA", borderRadius: "8px", overflow: "hidden", marginTop: "10px" }}>
+                  <div style={{ width: `${xpInLevel}%`, height: "100%", background: "var(--anki-theme-color)", borderRadius: "8px" }} />
+                </div>
+                <p style={{ margin: "7px 0 0", fontSize: "12px", color: "#68766D" }}>次のレベルまで あと {100 - xpInLevel} XP</p>
+                <div style={{ marginTop: "14px", fontSize: "13px", fontWeight: 700 }}>🎁 ごほうび：テーマカラー</div>
+                <div style={{ display: "flex", gap: "10px", flexWrap: "wrap", marginTop: "10px" }}>
+                  {themeUnlocks.map((u) => {
+                    const unlocked = level >= u.level;
+                    const selected = themeColor.toLowerCase() === u.color.toLowerCase();
+                    return (
+                      <div key={u.color} style={{ width: "64px", textAlign: "center" }}>
+                        {unlocked ? (
+                          <button
+                            type="button"
+                            onClick={() => applyThemeColor(u.color)}
+                            aria-label={`${u.name}を適用する`}
+                            style={{ width: "44px", height: "44px", borderRadius: "50%", background: u.color, border: selected ? "3px solid #1D1D1F" : "2px solid #FFFFFF", boxShadow: "0 0 0 1px #D8DED9", cursor: "pointer", padding: 0 }}
+                          />
+                        ) : (
+                          <div style={{ width: "44px", height: "44px", borderRadius: "50%", background: u.color, opacity: 0.3, margin: "0 auto", display: "grid", placeItems: "center", fontSize: "11px", fontWeight: 700, color: "#1D1D1F" }}>
+                            Lv{u.level}
+                          </div>
+                        )}
+                        <div style={{ fontSize: "10px", color: "#68766D", marginTop: "4px", lineHeight: 1.35 }}>
+                          {u.name}
+                          <br />
+                          {unlocked ? (selected ? "使用中" : "タップで適用") : `Lv${u.level}で解放`}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+            {lifeState && (() => {
+              const today = localTodayString();
+              const studiedToday = lifeState.lastStudyDate === today;
+              const claimedToday = shadeLastClaim === today;
+              const todayEntry = shadeCollection.find((e) => e.date === today);
+              const todayShade =
+                shadePool.find((s) => s.id === drawnShadeId) ??
+                (todayEntry ? shadePool.find((s) => s.id === todayEntry.id) : undefined);
+              const ownedShadeIds = new Set(shadeCollection.map((e) => e.id));
+              return (
+                <>
+                  <div style={{ marginTop: "14px", padding: "16px", border: "1px solid #EFE0E4", borderRadius: "14px", background: "#FFF9FA" }}>
+                    <div style={{ fontSize: "13px", fontWeight: 700 }}>💄 今日のひと塗り</div>
+                    {todayShade ? (
+                      <div style={{ display: "flex", gap: "12px", alignItems: "center", marginTop: "12px" }}>
+                        <span style={{ width: "56px", height: "56px", borderRadius: "50%", background: todayShade.color, border: "2px solid #FFFFFF", boxShadow: "0 0 0 1px #E3D5D9", flexShrink: 0 }} />
+                        <div style={{ minWidth: 0 }}>
+                          <div style={{ fontSize: "15px", fontWeight: 700 }}>{todayShade.name}</div>
+                          <div style={{ fontSize: "12px", color: "#68766D", marginTop: "2px" }}>{todayShade.color}</div>
+                          <p style={{ margin: "6px 0 0", fontSize: "13px" }}>{todayShade.phrase}</p>
+                          <p style={{ margin: "2px 0 0", fontSize: "12px", color: "#68766D" }}>{todayShade.phraseJa}</p>
+                        </div>
+                      </div>
+                    ) : studiedToday && !claimedToday ? (
+                      <>
+                        <p style={{ margin: "8px 0 0", fontSize: "13px", color: "#68766D" }}>今日の学習、おつかれさま。仕上げにひと塗りどうぞ。</p>
+                        <button
+                          type="button"
+                          onClick={claimDailyShade}
+                          style={{ ...primaryButtonStyle, width: "100%", marginTop: "12px", padding: "13px", fontSize: "15px", background: "var(--anki-theme-color)" }}
+                        >
+                          💄 今日のひと塗りを受け取る
+                        </button>
+                      </>
+                    ) : (
+                      <p style={{ margin: "8px 0 0", fontSize: "13px", color: "#68766D" }}>今日1回学習すると、今日のひと塗りが受け取れます（50秒だけでもOK）。</p>
+                    )}
+                    <details style={{ marginTop: "12px" }}>
+                      <summary style={{ cursor: "pointer", fontSize: "13px", fontWeight: 600, color: "#8A5A68" }}>🎨 ごほうびコレクション（{ownedShadeIds.size}/{shadePool.length}）</summary>
+                      {ownedShadeIds.size === 0 ? (
+                        <p style={{ margin: "8px 0 0", fontSize: "12px", color: "#68766D" }}>まだ色がありません。今日のひと塗りから集めはじめましょう。</p>
+                      ) : (
+                        <div style={{ display: "flex", gap: "10px", flexWrap: "wrap", marginTop: "10px" }}>
+                          {shadePool.filter((s) => ownedShadeIds.has(s.id)).map((s) => (
+                            <div key={s.id} style={{ width: "60px", textAlign: "center" }}>
+                              <div style={{ width: "40px", height: "40px", borderRadius: "50%", background: s.color, border: "2px solid #FFFFFF", boxShadow: "0 0 0 1px #E3D5D9", margin: "0 auto" }} />
+                              <div style={{ fontSize: "10px", color: "#68766D", marginTop: "4px", lineHeight: 1.35 }}>{s.name}</div>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </details>
+                  </div>
+                  <div style={{ marginTop: "14px", padding: "16px", border: "1px solid #E2E8E4", borderRadius: "14px", background: "#FFFFFF" }}>
+                    <div style={{ display: "flex", gap: "12px", alignItems: "center" }}>
+                      <span style={{ position: "relative", width: "48px", height: "48px", borderRadius: "14px", background: "var(--anki-theme-color)", color: "#FFFFFF", display: "grid", placeItems: "center", fontSize: "20px", fontWeight: 600, flexShrink: 0 }}>
+                        A
+                        {avatarAccessory && (
+                          <span style={{ position: "absolute", right: "-7px", bottom: "-7px", fontSize: "17px", background: "#FFFFFF", borderRadius: "50%", width: "24px", height: "24px", display: "grid", placeItems: "center", boxShadow: "0 1px 3px rgba(0,0,0,0.18)" }}>{avatarAccessory}</span>
+                        )}
+                      </span>
+                      <div>
+                        <div style={{ fontSize: "13px", fontWeight: 700 }}>👗 今日のおしゃれ</div>
+                        <p style={{ margin: "3px 0 0", fontSize: "12px", color: "#68766D" }}>レベルで解放されるアクセサリー。気分で着せ替えてみてね。</p>
+                      </div>
+                    </div>
+                    <div style={{ display: "flex", gap: "10px", flexWrap: "wrap", marginTop: "12px", alignItems: "flex-start" }}>
+                      <div style={{ width: "52px", textAlign: "center" }}>
+                        <button
+                          type="button"
+                          onClick={() => equipAccessory("")}
+                          aria-label="アクセサリーを外す"
+                          style={{ width: "40px", height: "40px", borderRadius: "50%", background: "#F1F1EF", border: avatarAccessory === "" ? "3px solid #1D1D1F" : "2px solid #FFFFFF", boxShadow: "0 0 0 1px #D8DED9", cursor: "pointer", fontSize: "13px", padding: 0 }}
+                        >
+                          ✕
+                        </button>
+                        <div style={{ fontSize: "10px", color: "#68766D", marginTop: "4px", lineHeight: 1.35 }}>なし</div>
+                      </div>
+                      {accessoryUnlocks.map((a) => {
+                        const unlocked = level >= a.level;
+                        const equipped = avatarAccessory === a.emoji;
+                        return (
+                          <div key={a.emoji} style={{ width: "52px", textAlign: "center" }}>
+                            {unlocked ? (
+                              <button
+                                type="button"
+                                onClick={() => equipAccessory(a.emoji)}
+                                aria-label={`${a.name}を装備する`}
+                                style={{ width: "40px", height: "40px", borderRadius: "50%", background: "#FFF6E8", border: equipped ? "3px solid #1D1D1F" : "2px solid #FFFFFF", boxShadow: "0 0 0 1px #D8DED9", cursor: "pointer", fontSize: "19px", padding: 0 }}
+                              >
+                                {a.emoji}
+                              </button>
+                            ) : (
+                              <div style={{ width: "40px", height: "40px", borderRadius: "50%", background: "#F4F4F2", margin: "0 auto", display: "grid", placeItems: "center", fontSize: "11px", fontWeight: 700, color: "#8E8E93" }}>
+                                Lv{a.level}
+                              </div>
+                            )}
+                            <div style={{ fontSize: "10px", color: "#68766D", marginTop: "4px", lineHeight: 1.35 }}>
+                              {a.name}
+                              <br />
+                              {unlocked ? (equipped ? "装備中" : "タップで装備") : `Lv${a.level}で解放`}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </>
+              );
+            })()}
+          </section>
+        );
+      })()}
       <details onToggle={(e) => setAnalyticsOpen((e.currentTarget as HTMLDetailsElement).open)} style={{margin:"0 0 16px",border:"1px solid #E5E5EA",borderRadius:12,padding:"12px 16px",background:"white"}}>
-        <summary data-observe="Learning Observatory" style={{cursor:"pointer",fontWeight:600,fontSize:15,color:"#51458B"}}>◉ Learning Observatory</summary>
+        <summary data-observe="Learning Observatory" style={{cursor:"pointer",fontWeight:600,fontSize:15,color:"#51458B"}}>◉ Learning Observatory（分析・管理／必要な時だけ）</summary>
       {analyticsOpen && <LearningTimeAnalytics decks={decks} records={studyRecords} mode={timeMode} setMode={setTimeMode} period={timePeriod} setPeriod={setTimePeriod} mistakes={d=>getMistakeCards(d,"all").length} openDeck={(d,weak)=>{autoStartRef.current=true;setCurrentDeck(d.name);setSpeechLanguage(d.language);setStudyStatusFilter(weak?"mistakes":"all");setDeckOpen(true);}} />}
       </details>
       {/* 重複チェック・自動一括削除モーダル */}
