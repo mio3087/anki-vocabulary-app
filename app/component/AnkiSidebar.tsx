@@ -20,6 +20,7 @@ import {
   BookOpen,
   Award,
   Brain,
+  ChevronDown,
 } from "lucide-react";
 
 const squareButtonStyle = {
@@ -38,6 +39,7 @@ const squareButtonStyle = {
 const translations = {
   ja: {
     "nav.daily": "デイリー学習",
+    "nav.otherFeatures": "その他の機能",
     "nav.analysis": "分析・管理",
     "nav.worldAndArchive": "世界観と記録",
     "nav.games": "ゲーム",
@@ -64,6 +66,7 @@ const translations = {
   },
   de: {
     "nav.daily": "Täglich",
+    "nav.otherFeatures": "Weitere Funktionen",
     "nav.analysis": "Analyse & Verwaltung",
     "nav.worldAndArchive": "Welt & Archiv",
     "nav.games": "Spiele",
@@ -90,6 +93,7 @@ const translations = {
   },
   en: {
     "nav.daily": "Daily Study",
+    "nav.otherFeatures": "More features",
     "nav.analysis": "Analytics & Management",
     "nav.worldAndArchive": "World & Collection",
     "nav.games": "Games",
@@ -116,6 +120,7 @@ const translations = {
   },
   "zh-CN": {
     "nav.daily": "每日学习",
+    "nav.otherFeatures": "其他功能",
     "nav.analysis": "分析与管理",
     "nav.worldAndArchive": "世界与收藏",
     "nav.games": "游戏",
@@ -142,6 +147,7 @@ const translations = {
   },
   "zh-TW": {
     "nav.daily": "每日學習",
+    "nav.otherFeatures": "其他功能",
     "nav.analysis": "分析與管理",
     "nav.worldAndArchive": "世界與收藏",
     "nav.games": "遊戲",
@@ -168,6 +174,7 @@ const translations = {
   },
   es: {
     "nav.daily": "Estudio diario",
+    "nav.otherFeatures": "Más funciones",
     "nav.analysis": "Análisis y gestión",
     "nav.worldAndArchive": "Mundo y colección",
     "nav.games": "Juegos",
@@ -194,6 +201,7 @@ const translations = {
   },
   it: {
     "nav.daily": "Studio giornaliero",
+    "nav.otherFeatures": "Altre funzioni",
     "nav.analysis": "Analisi e gestione",
     "nav.worldAndArchive": "Mondo e raccolta",
     "nav.games": "Giochi",
@@ -222,6 +230,8 @@ const translations = {
 
 export default function AnkiSidebar() {
   const [open, setOpen] = useState(false);
+  const [otherOpen, setOtherOpen] = useState(false);
+  const [avatarAccessory, setAvatarAccessory] = useState("");
   const pathname = usePathname();
   const { language } = useLanguage();
 
@@ -231,48 +241,76 @@ export default function AnkiSidebar() {
   const t = (key: keyof typeof translations.ja) =>
     currentTranslations[key] ?? translations.ja[key];
 
-  const sections = [
-    {
-      title: t("nav.daily"),
-      items: [
-        { label: t("nav.decks"), href: "/", icon: Layers3 },
-        { label: t("nav.plan"), href: "/plan", icon: Route },
-      ],
-    },
-    {
-      title: t("nav.analysis"),
-      items: [
-        { label: t("nav.calendar"), href: "/calendar", icon: CalendarDays },
-        { label: t("nav.realityCheck"), href: "/understanding-analytics", icon: Brain },
-        { label: t("nav.studyData"), href: "/study-data", icon: ChartNoAxesColumn },
-        { label: t("nav.materials"), href: "/materials", icon: BookOpen },
-        { label: t("nav.exam"), href: "/exam", icon: Award },
-      ],
-    },
-    {
-      title: t("nav.worldAndArchive"),
-      items: [
-        { label: t("nav.world"), href: "/language-world", icon: Map },
-        { label: t("nav.moments"), href: "/little-moments", icon: PawPrint },
-      ],
-    },
-    {
-      title: t("nav.gamesSection"),
-      items: [
-        { label: t("nav.petLife"), href: "/anki-life", icon: PawPrint },
-      ],
-    },
-    {
-      title: t("nav.preferences"),
-      items: [
-        {
-          label: t("nav.settings"),
-          href: "/settings",
-          icon: Settings2,
-        },
-      ],
-    },
+  const mainItems = [
+    { label: t("nav.decks"), href: "/", icon: Layers3 },
+    { label: t("nav.calendar"), href: "/calendar", icon: CalendarDays },
+    { label: t("nav.plan"), href: "/plan", icon: Route },
   ];
+
+  const otherItems = [
+    { label: t("nav.realityCheck"), href: "/understanding-analytics", icon: Brain },
+    { label: t("nav.studyData"), href: "/study-data", icon: ChartNoAxesColumn },
+    { label: t("nav.materials"), href: "/materials", icon: BookOpen },
+    { label: t("nav.exam"), href: "/exam", icon: Award },
+    { label: t("nav.world"), href: "/language-world", icon: Map },
+    { label: t("nav.moments"), href: "/little-moments", icon: PawPrint },
+    { label: t("nav.settings"), href: "/settings", icon: Settings2 },
+  ];
+
+  const renderNavItem = (item: {
+    label: string;
+    href: string;
+    icon: typeof Layers3;
+  }) => {
+    const Icon = item.icon;
+
+    const active =
+      pathname === item.href ||
+      (item.href !== "/" && pathname.startsWith(`${item.href}/`));
+
+    return (
+      <Link
+        key={item.href}
+        href={item.href}
+        onClick={() => setOpen(false)}
+        aria-current={active ? "page" : undefined}
+        className={`group flex min-h-11 items-center
+          gap-3 rounded-xl px-3 py-2.5
+          text-sm transition-all duration-200
+          ${
+            active
+              ? "font-medium"
+              : "text-stone-600 hover:bg-stone-200/60 hover:text-stone-900"
+          }`}
+        style={
+          active
+            ? {
+                background: "var(--anki-theme-light)",
+                color: "var(--anki-theme-dark)",
+              }
+            : undefined
+        }
+      >
+        <Icon
+          size={19}
+          strokeWidth={1.65}
+          className="shrink-0 transition-colors"
+          style={{
+            color: active ? "var(--anki-theme-color)" : undefined,
+          }}
+        />
+
+        <span className="min-w-0 flex-1">{item.label}</span>
+
+        {active && (
+          <span
+            className="h-1.5 w-1.5 shrink-0 rounded-full"
+            style={{ background: "var(--anki-theme-color)" }}
+          />
+        )}
+      </Link>
+    );
+  };
 
   useEffect(() => {
     setOpen(false);
@@ -298,6 +336,21 @@ export default function AnkiSidebar() {
 
     return () => {
       window.removeEventListener("storage", applyTheme);
+    };
+  }, []);
+
+  useEffect(() => {
+    const applyAccessory = () => {
+      setAvatarAccessory(localStorage.getItem("anki-avatar-accessory") || "");
+    };
+
+    applyAccessory();
+    window.addEventListener("storage", applyAccessory);
+    window.addEventListener("anki-accessory-changed", applyAccessory);
+
+    return () => {
+      window.removeEventListener("storage", applyAccessory);
+      window.removeEventListener("anki-accessory-changed", applyAccessory);
     };
   }, []);
 
@@ -378,12 +431,22 @@ export default function AnkiSidebar() {
             className="flex min-w-0 items-center gap-3"
           >
             <span
-              className="flex h-10 w-10 shrink-0 items-center
+              className="relative flex h-10 w-10 shrink-0 items-center
                 justify-center rounded-xl text-lg
                 font-semibold text-white"
               style={{ background: "var(--anki-theme-color)" }}
             >
               A
+              {avatarAccessory && (
+                <span
+                  aria-hidden="true"
+                  className="absolute -bottom-1.5 -right-1.5 flex
+                    h-5 w-5 items-center justify-center rounded-full
+                    bg-white text-[12px] shadow"
+                >
+                  {avatarAccessory}
+                </span>
+              )}
             </span>
 
             <span className="min-w-0">
@@ -420,80 +483,46 @@ export default function AnkiSidebar() {
           className="flex-1 space-y-6 overflow-y-auto px-3 py-6"
           aria-label={t("sidebar.navigation")}
         >
-          {sections.map((section) => (
-            <section key={section.title}>
-              <h2
-                className="mb-2 px-3 text-[10px] font-semibold
+          <section>
+            <h2
+              className="mb-2 px-3 text-[10px] font-semibold
+                tracking-[0.16em] text-stone-500"
+            >
+              {t("nav.daily")}
+            </h2>
+
+            <div className="space-y-1">{mainItems.map(renderNavItem)}</div>
+          </section>
+
+          <section>
+            <button
+              type="button"
+              onClick={() => setOtherOpen((v) => !v)}
+              aria-expanded={otherOpen}
+              className="flex w-full items-center justify-between
+                px-3 py-1 text-left"
+            >
+              <span
+                className="text-[10px] font-semibold
                   tracking-[0.16em] text-stone-500"
               >
-                {section.title}
-              </h2>
+                {t("nav.otherFeatures")}
+              </span>
+              <ChevronDown
+                size={14}
+                className={`text-stone-400 transition-transform duration-200 ${
+                  otherOpen ? "rotate-180" : ""
+                }`}
+              />
+            </button>
 
-              <div className="space-y-1">
-                {section.items.map((item) => {
-                  const Icon = item.icon;
-
-                  const active =
-                    pathname === item.href ||
-                    (item.href !== "/" &&
-                      pathname.startsWith(`${item.href}/`));
-
-                  return (
-                    <Link
-                      key={item.href}
-                      href={item.href}
-                      onClick={() => setOpen(false)}
-                      aria-current={active ? "page" : undefined}
-                      className={`group flex min-h-11 items-center
-                        gap-3 rounded-xl px-3 py-2.5
-                        text-sm transition-all duration-200
-                        ${
-                          active
-                            ? "font-medium"
-                            : "text-stone-600 hover:bg-stone-200/60 hover:text-stone-900"
-                        }`}
-                      style={
-                        active
-                          ? {
-                              background:
-                                "var(--anki-theme-light)",
-                              color:
-                                "var(--anki-theme-dark)",
-                            }
-                          : undefined
-                      }
-                    >
-                      <Icon
-                        size={19}
-                        strokeWidth={1.65}
-                        className="shrink-0 transition-colors"
-                        style={{
-                          color: active
-                            ? "var(--anki-theme-color)"
-                            : undefined,
-                        }}
-                      />
-
-                      <span className="min-w-0 flex-1">
-                        {item.label}
-                      </span>
-
-                      {active && (
-                        <span
-                          className="h-1.5 w-1.5 shrink-0
-                            rounded-full"
-                          style={{
-                            background:
-                              "var(--anki-theme-color)",
-                          }}
-                        />
-                      )}
-                    </Link>
-                  );
-                })}
+            {otherOpen && (
+              <div className="mt-2 space-y-1">
+                {otherItems.map(renderNavItem)}
               </div>
-            </section>
-          ))}
+            )}
+          </section>
+
         </nav>
 
         <div className="border-t border-stone-200/80 p-4">
