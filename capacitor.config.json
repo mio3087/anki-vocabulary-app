@@ -1,0 +1,9 @@
+{
+  "appId": "jp.mio3087.tango",
+  "appName": "単語暗記",
+  "webDir": "www",
+  "server": {
+    "url": "https://anki-vocabulary-app.vercel.app",
+    "cleartext": false
+  }
+}
