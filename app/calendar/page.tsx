@@ -7,6 +7,7 @@ import {
   collection,
   doc,
   getDoc,
+  getDocs,
   onSnapshot,
   setDoc,
   updateDoc,
@@ -863,6 +864,171 @@ function normalizeTask(id: string, data: Record<string, unknown>): StudyTask {
   };
 }
 
+// ===== 学習計画（StudyNext風「今日のノルマ」用） =====
+// 計画ページ（app/plan/page.tsx）と同じ保存形式・計算方法を使う。保存形式は変更しない。
+type PlanRange = { start: number; end: number; date: string };
+
+type PlanMaterial = {
+  id: string;
+  name: string;
+  language: string;
+  type: "book" | "deck";
+  total: number;
+  studyRanges: PlanRange[];
+};
+
+type StudyPlan = {
+  id: string;
+  deckName: string;
+  materialId?: string;
+  totalItems: number;
+  startDate: string;
+  deadline: string;
+  rounds: number;
+  weekdays: number[];
+  createdAt: string;
+  status?: "pending" | "completed" | "postponed";
+};
+
+const PLANS_STORAGE_KEY = "anki-study-plans-v1";
+const PLAN_DONE_KEY_PREFIX = "anki-plan-done-";
+
+// テーマカラー解放（第2弾）と同系のパレット。計画ごとに決定的に選ぶ。
+const PLAN_COLORS = [
+  "#718675",
+  "#5B7DA3",
+  "#B0714F",
+  "#7A6BA5",
+  "#C29A3B",
+  "#8C4A5E",
+  "#4E7A6A",
+  "#A35D7A",
+];
+
+function planColor(plan: StudyPlan, material?: PlanMaterial) {
+  const seed = `${material?.language ?? ""}|${plan.deckName}`;
+  let hash = 0;
+  for (let i = 0; i < seed.length; i++) {
+    hash = (hash * 31 + seed.charCodeAt(i)) >>> 0;
+  }
+  return PLAN_COLORS[hash % PLAN_COLORS.length];
+}
+
+function readStudyPlans(): StudyPlan[] {
+  try {
+    const raw = localStorage.getItem(PLANS_STORAGE_KEY);
+    const parsed = raw ? JSON.parse(raw) : [];
+    if (!Array.isArray(parsed)) return [];
+    return parsed.map((p: Record<string, unknown>) => ({
+      id: String(p.id ?? ""),
+      deckName: typeof p.deckName === "string" ? p.deckName : "",
+      materialId: typeof p.materialId === "string" ? p.materialId : undefined,
+      totalItems: Number(p.totalItems) || 0,
+      startDate: typeof p.startDate === "string" ? p.startDate : "",
+      deadline: typeof p.deadline === "string" ? p.deadline : "",
+      rounds: Math.max(1, Number(p.rounds) || 1),
+      weekdays: Array.isArray(p.weekdays)
+        ? p.weekdays.filter(
+            (v): v is number => typeof v === "number" && v >= 0 && v <= 6
+          )
+        : [],
+      createdAt: typeof p.createdAt === "string" ? p.createdAt : "",
+      status: (p.status === "completed" || p.status === "postponed"
+        ? p.status
+        : "pending") as StudyPlan["status"],
+    })).filter((p) => p.id);
+  } catch {
+    return [];
+  }
+}
+
+function readPlanDoneIds(date: string): string[] {
+  try {
+    const raw = localStorage.getItem(`${PLAN_DONE_KEY_PREFIX}${date}`);
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed.map(String) : [];
+  } catch {
+    return [];
+  }
+}
+
+// 計画ページの countStudyDays と同じ数え方（weekdays は月曜=0）
+function countPlanStudyDays(start: string, end: string, weekdays: number[]) {
+  if (!start || !end || start > end || weekdays.length === 0) return 0;
+  const from = new Date(`${start}T12:00:00`);
+  const to = new Date(`${end}T12:00:00`);
+  let count = 0;
+  for (const d = new Date(from); d <= to; d.setDate(d.getDate() + 1)) {
+    const day = (d.getDay() + 6) % 7;
+    if (weekdays.includes(day)) count++;
+  }
+  return count;
+}
+
+// 計画ページの getCoveredCount と同じ：重複範囲をマージして実績量を数える
+function getPlanCoveredCount(ranges: PlanRange[]) {
+  const valid = ranges
+    .filter(
+      (range) =>
+        Number.isFinite(range.start) &&
+        Number.isFinite(range.end) &&
+        range.start > 0 &&
+        range.end >= range.start
+    )
+    .map((range) => ({
+      start: Math.floor(range.start),
+      end: Math.floor(range.end),
+    }))
+    .sort((a, b) => a.start - b.start);
+  if (valid.length === 0) return 0;
+  let total = 0;
+  let currentStart = valid[0].start;
+  let currentEnd = valid[0].end;
+  for (let i = 1; i < valid.length; i++) {
+    const range = valid[i];
+    if (range.start <= currentEnd + 1) {
+      currentEnd = Math.max(currentEnd, range.end);
+    } else {
+      total += currentEnd - currentStart + 1;
+      currentStart = range.start;
+      currentEnd = range.end;
+    }
+  }
+  return total + currentEnd - currentStart + 1;
+}
+
+// 計画ページの getPlannedPercent と同じ：学習曜日の経過割合
+function getPlanPlannedPercent(plan: StudyPlan, today: string) {
+  const totalDays = countPlanStudyDays(plan.startDate, plan.deadline, plan.weekdays);
+  if (totalDays === 0) return 0;
+  if (today < plan.startDate) return 0;
+  if (today >= plan.deadline) return 100;
+  const elapsedDays = countPlanStudyDays(plan.startDate, today, plan.weekdays);
+  return Math.min(100, Math.round((elapsedDays / totalDays) * 100));
+}
+
+type PlanView = {
+  plan: StudyPlan;
+  material?: PlanMaterial;
+  name: string;
+  color: string;
+  unit: string;
+  isDeck: boolean;
+  total: number;
+  covered: number | null;
+  actualPercent: number | null;
+  plannedPercent: number;
+  dailyTarget: number;
+  rangeText: string;
+  estMinutes: number | null;
+  todayAmount: number;
+  autoDone: boolean;
+  manualDone: boolean;
+  done: boolean;
+  isTodayTarget: boolean;
+  paceBadge: string;
+};
+
 export default function CalendarPage() {
   const { language } = useLanguage();
 
@@ -884,6 +1050,11 @@ export default function CalendarPage() {
   const [exams, setExams] = useState<Exam[]>([]);
   const [freezeCount, setFreezeCount] = useState<number>(1);
   const [usedFreezeDates, setUsedFreezeDates] = useState<string[]>([]);
+
+  // 今日のノルマ用：学習計画（localStorage）・教材（Firestore）・手動完了
+  const [studyPlans, setStudyPlans] = useState<StudyPlan[]>([]);
+  const [planMaterials, setPlanMaterials] = useState<PlanMaterial[]>([]);
+  const [planDoneIds, setPlanDoneIds] = useState<string[]>([]);
 
   const [user, setUser] = useState<User | null>(null);
   const [loaded, setLoaded] = useState(false);
@@ -1037,6 +1208,70 @@ export default function CalendarPage() {
     );
     return () => unsubscribe();
   }, []);
+
+  // 学習計画と今日の手動完了を localStorage から読む（計画ページと同じキー）
+  useEffect(() => {
+    const refresh = () => {
+      setStudyPlans(readStudyPlans());
+      setPlanDoneIds(readPlanDoneIds(dateString(new Date())));
+    };
+    refresh();
+    window.addEventListener("focus", refresh);
+    window.addEventListener("storage", refresh);
+    return () => {
+      window.removeEventListener("focus", refresh);
+      window.removeEventListener("storage", refresh);
+    };
+  }, []);
+
+  // 教材（計画ページと同じ users/{uid}/materials）を読み込む
+  useEffect(() => {
+    if (!user) {
+      setPlanMaterials([]);
+      return;
+    }
+    let active = true;
+    getDocs(collection(db, "users", user.uid, "materials"))
+      .then((snapshot) => {
+        if (!active) return;
+        const loaded: PlanMaterial[] = snapshot.docs.map((item) => {
+          const data = item.data();
+          const rawRanges = Array.isArray(data.studyRanges) ? data.studyRanges : [];
+          const studyRanges: PlanRange[] = rawRanges
+            .filter(
+              (range: unknown): range is Record<string, unknown> =>
+                typeof range === "object" && range !== null
+            )
+            .map((range) => ({
+              start: Number(range.start),
+              end: Number(range.end),
+              date: typeof range.date === "string" ? range.date : "",
+            }))
+            .filter(
+              (range) =>
+                Number.isFinite(range.start) &&
+                Number.isFinite(range.end) &&
+                range.start > 0 &&
+                range.end >= range.start
+            );
+          return {
+            id: item.id,
+            name: typeof data.name === "string" ? data.name : "",
+            language: typeof data.language === "string" ? data.language : "",
+            type: data.type === "deck" ? "deck" : "book",
+            total: Math.max(0, Number(data.total) || 0),
+            studyRanges,
+          };
+        });
+        setPlanMaterials(loaded);
+      })
+      .catch((error) => {
+        console.error("Plan materials loading error:", error);
+      });
+    return () => {
+      active = false;
+    };
+  }, [user]);
 
   // 学習記録・試験日・お休みチケット情報の保存
   useEffect(() => {
@@ -1382,6 +1617,158 @@ export default function CalendarPage() {
     }
   }
 
+  // ===== 今日のノルマ：計画ごとの表示データを計算（計画ページと同じ考え方） =====
+  const ja = currentLanguage === "ja";
+  const planUi = (j: string, e: string) => (ja ? j : e);
+  const todayWeekday = (new Date().getDay() + 6) % 7;
+
+  const planViews: PlanView[] = useMemo(() => {
+    return studyPlans.map((plan) => {
+      const material =
+        planMaterials.find((m) => m.id === plan.materialId) ??
+        planMaterials.filter((m) => m.name.trim() === plan.deckName.trim())[0];
+      const total = material?.total || plan.totalItems;
+      const isDeck = material ? material.type === "deck" : true;
+      const unit = planUi(isDeck ? "単語" : "ページ", isDeck ? "words" : "pages");
+      const status = plan.status ?? "pending";
+
+      // 実績カバー量（教材の学習範囲をマージして数える。1周目基準）
+      const covered =
+        material && total > 0
+          ? Math.min(
+              total,
+              getPlanCoveredCount(
+                material.studyRanges.map((r) => ({
+                  ...r,
+                  end: Math.min(r.end, total),
+                }))
+              )
+            )
+          : null;
+      const actualPercent =
+        covered !== null && total > 0 ? Math.round((100 * covered) / total) : null;
+      const plannedPercent = getPlanPlannedPercent(plan, today);
+
+      // 今日の目安量：残り ÷ 残り学習日（計画ページの「今日の目安」と同じ）
+      const remaining = covered !== null ? Math.max(0, total - covered) : null;
+      const leftDays = countPlanStudyDays(
+        today > plan.startDate ? today : plan.startDate,
+        plan.deadline,
+        plan.weekdays
+      );
+      const totalDays = countPlanStudyDays(plan.startDate, plan.deadline, plan.weekdays);
+      const dailyTarget =
+        remaining !== null && leftDays > 0
+          ? Math.ceil(remaining / leftDays)
+          : totalDays > 0
+            ? Math.ceil((total * plan.rounds) / totalDays)
+            : 0;
+
+      // 今日の範囲（実績が分かる場合は「続きから目安まで」）
+      let rangeText = "";
+      if (covered !== null && remaining !== null && remaining > 0 && dailyTarget > 0) {
+        rangeText = `${covered + 1}〜${Math.min(total, covered + dailyTarget)}${unit}`;
+      } else if (dailyTarget > 0) {
+        rangeText = `${planUi("目安", "Target")} ${dailyTarget}${unit}`;
+      }
+
+      // 今日すでにやった量：教材は今日の日付の学習範囲、デッキは今日のAnki記録
+      let todayAmount = 0;
+      if (material && !isDeck) {
+        todayAmount = material.studyRanges
+          .filter((r) => r.date === today)
+          .reduce((sum, r) => sum + (Math.floor(r.end) - Math.floor(r.start) + 1), 0);
+      } else {
+        todayAmount = ankiRecords
+          .filter((r) => r.date === today && r.deckName === plan.deckName)
+          .reduce((sum, r) => sum + r.answered, 0);
+      }
+
+      // 目安時間：デッキ計画のみ、過去のAnki記録の平均速度から概算
+      let estMinutes: number | null = null;
+      if (isDeck && dailyTarget > 0) {
+        const deckRecords = ankiRecords.filter((r) => r.deckName === plan.deckName);
+        const answeredSum = deckRecords.reduce((s, r) => s + r.answered, 0);
+        const secondsSum = deckRecords.reduce((s, r) => s + r.duration, 0);
+        if (answeredSum > 0 && secondsSum > 0) {
+          estMinutes = Math.max(1, Math.round((secondsSum / answeredSum) * dailyTarget / 60));
+        }
+      }
+
+      const autoDone =
+        (remaining !== null && remaining <= 0 && total > 0) ||
+        (dailyTarget > 0 && todayAmount >= dailyTarget);
+      const manualDone = planDoneIds.includes(plan.id);
+      const isTodayTarget =
+        status === "pending" &&
+        plan.startDate <= today &&
+        today <= plan.deadline &&
+        plan.weekdays.includes(todayWeekday);
+
+      // ペースバッジ：実績と予定の差を「学習日」換算する
+      let paceBadge: string;
+      if (status === "postponed") {
+        paceBadge = planUi("延期中", "Postponed");
+      } else if (covered === null || total <= 0 || totalDays === 0) {
+        paceBadge = planUi("実績データなし", "No data yet");
+      } else {
+        const expected = (plannedPercent / 100) * total;
+        const perDay = total / totalDays;
+        const diffDays = perDay > 0 ? Math.round((covered - expected) / perDay) : 0;
+        paceBadge =
+          diffDays >= 1
+            ? planUi(`${diffDays}日先行`, `${diffDays}d ahead`)
+            : diffDays <= -1
+              ? planUi(`${-diffDays}日遅れ`, `${-diffDays}d behind`)
+              : planUi("順調", "On track");
+      }
+
+      return {
+        plan,
+        material,
+        name: material?.name || plan.deckName || "—",
+        color: planColor(plan, material),
+        unit,
+        isDeck,
+        total,
+        covered,
+        actualPercent,
+        plannedPercent,
+        dailyTarget,
+        rangeText,
+        estMinutes,
+        todayAmount,
+        autoDone,
+        manualDone,
+        done: manualDone || autoDone,
+        isTodayTarget,
+        paceBadge,
+      };
+    });
+  }, [studyPlans, planMaterials, planDoneIds, ankiRecords, today, todayWeekday, ja]);
+
+  const todayQuota = planViews
+    .filter((v) => v.isTodayTarget)
+    .sort((a, b) => a.plan.deadline.localeCompare(b.plan.deadline));
+  const quotaDoneCount = todayQuota.filter((v) => v.done).length;
+  const nextQuota = todayQuota.find((v) => !v.done) ?? null;
+  const paceViews = planViews.filter(
+    (v) => (v.plan.status ?? "pending") !== "completed"
+  );
+
+  function togglePlanDone(id: string) {
+    const key = `${PLAN_DONE_KEY_PREFIX}${today}`;
+    const next = planDoneIds.includes(id)
+      ? planDoneIds.filter((x) => x !== id)
+      : [...planDoneIds, id];
+    setPlanDoneIds(next);
+    try {
+      localStorage.setItem(key, JSON.stringify(next));
+    } catch (error) {
+      console.error("Plan done save error:", error);
+    }
+  }
+
   const inputClass = "field";
   const selectedDateLabel = formatDate(selectedDate);
   const isSelectedProtected = usedFreezeDates.includes(selectedDate);
@@ -1455,6 +1842,16 @@ export default function CalendarPage() {
                 )}
               </div>
             </section>
+
+            <TodayQuotaSection
+              views={todayQuota}
+              allViews={paceViews}
+              doneCount={quotaDoneCount}
+              next={nextQuota}
+              hasPlans={studyPlans.length > 0}
+              onToggle={togglePlanDone}
+              ja={ja}
+            />
 
             <section className="stats-grid" aria-label={t.studyDaysCaption}>
               <article className="stat-card">
@@ -3354,6 +3751,354 @@ export default function CalendarPage() {
         }
       `}</style>
     </main>
+  );
+}
+
+// ===== 今日のノルマ（StudyNext風）セクション =====
+// 表示専用コンポーネント。計算は CalendarPage 側の PlanView で済ませてある。
+function TodayQuotaSection({
+  views,
+  allViews,
+  doneCount,
+  next,
+  hasPlans,
+  onToggle,
+  ja,
+}: {
+  views: PlanView[];
+  allViews: PlanView[];
+  doneCount: number;
+  next: PlanView | null;
+  hasPlans: boolean;
+  onToggle: (id: string) => void;
+  ja: boolean;
+}) {
+  const ui = (j: string, e: string) => (ja ? j : e);
+
+  if (!hasPlans) {
+    return (
+      <section
+        className="panel"
+        style={{ marginBottom: "20px", padding: "16px 20px" }}
+        aria-label={ui("今日のノルマ", "Today's quota")}
+      >
+        <div style={{ display: "flex", flexWrap: "wrap", gap: "12px", alignItems: "center", justifyContent: "space-between" }}>
+          <span style={{ fontSize: "13px", color: "#8E8E93" }}>
+            {ui("計画を作ると、今日のノルマがここに出ます。", "Create a study plan and today's quota will appear here.")}
+          </span>
+          <Link href="/plan" className="button">
+            {ui("計画を作る", "Create a plan")}
+          </Link>
+        </div>
+      </section>
+    );
+  }
+
+  const startLinkStyle: React.CSSProperties = {
+    display: "inline-flex",
+    alignItems: "center",
+    justifyContent: "center",
+    padding: "12px 22px",
+    borderRadius: "12px",
+    background: "var(--accent)",
+    color: "#fff",
+    fontSize: "14px",
+    fontWeight: 700,
+    textDecoration: "none",
+  };
+
+  return (
+    <section
+      className="panel"
+      style={{ marginBottom: "20px", padding: "18px 20px" }}
+      aria-label={ui("今日のノルマ", "Today's quota")}
+    >
+      <div style={{ display: "flex", alignItems: "baseline", justifyContent: "space-between", gap: "12px" }}>
+        <strong style={{ fontSize: "16px" }}>{ui("今日のノルマ", "Today's quota")}</strong>
+        <span style={{ fontSize: "14px", fontWeight: 700, color: "var(--accent-dark)" }}>
+          {doneCount} / {views.length}
+        </span>
+      </div>
+
+      {views.length === 0 ? (
+        <p style={{ marginTop: "10px", fontSize: "13px", color: "#8E8E93" }}>
+          {ui("今日が対象の計画はありません。", "No plans are scheduled for today.")}
+        </p>
+      ) : (
+        <>
+          {/* ノルマのセル表示：計画ごとに1セル、終われば色が満ちてチェック */}
+          <div style={{ display: "flex", flexWrap: "wrap", gap: "8px", marginTop: "12px" }}>
+            {views.map((v) => (
+              <div key={v.plan.id} style={{ width: "76px" }}>
+                <div
+                  aria-hidden="true"
+                  style={{
+                    height: "40px",
+                    borderRadius: "10px",
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "center",
+                    fontSize: "16px",
+                    fontWeight: 800,
+                    color: "#fff",
+                    background: v.done ? v.color : `${v.color}40`,
+                    border: `2px solid ${v.color}`,
+                    transition: "background 0.2s ease",
+                  }}
+                >
+                  {v.done ? "✓" : ""}
+                </div>
+                <p
+                  style={{
+                    marginTop: "4px",
+                    fontSize: "10px",
+                    lineHeight: 1.3,
+                    color: "#68766D",
+                    overflow: "hidden",
+                    textOverflow: "ellipsis",
+                    whiteSpace: "nowrap",
+                  }}
+                  title={v.name}
+                >
+                  {v.name}
+                </p>
+              </div>
+            ))}
+          </div>
+
+          {/* 次にやること */}
+          {next && (
+            <div
+              style={{
+                marginTop: "16px",
+                borderRadius: "16px",
+                padding: "16px",
+                background: "var(--accent-soft)",
+                border: "1px solid var(--accent-soft-strong)",
+              }}
+            >
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: "8px" }}>
+                <span style={{ fontSize: "11px", fontWeight: 700, letterSpacing: "0.08em", color: "var(--accent-dark)" }}>
+                  {ui("次にやること", "UP NEXT")}
+                </span>
+                <span style={{ fontSize: "11px", color: "var(--accent-dark)" }}>◎ {ui("おすすめ", "Recommended")}</span>
+              </div>
+              <p style={{ marginTop: "8px", fontSize: "13px", color: "var(--accent-dark)" }}>
+                <span
+                  aria-hidden="true"
+                  style={{
+                    display: "inline-block",
+                    width: "9px",
+                    height: "9px",
+                    borderRadius: "50%",
+                    background: next.color,
+                    marginRight: "6px",
+                  }}
+                />
+                {next.name}
+              </p>
+              <p style={{ marginTop: "2px", fontSize: "24px", fontWeight: 800, lineHeight: 1.25 }}>
+                {next.rangeText || `${next.dailyTarget}${next.unit}`}
+              </p>
+              <p style={{ marginTop: "4px", fontSize: "12px", color: "#68766D" }}>
+                {next.estMinutes !== null && <>◷ {ui("約", "~")}{next.estMinutes}{ui("分", " min")}　</>}
+                ◎ {next.dailyTarget}
+                {next.unit}
+                {next.todayAmount > 0 && (
+                  <>　·　{ui("今日すでに", "Done today")} {next.todayAmount}{next.unit}</>
+                )}
+              </p>
+              <div style={{ display: "flex", gap: "8px", marginTop: "12px", flexWrap: "wrap" }}>
+                <Link href={next.isDeck ? "/" : "/materials"} style={startLinkStyle}>
+                  ▶ {ui("学習を始める", "Start studying")}
+                </Link>
+                <button
+                  type="button"
+                  onClick={() => onToggle(next.plan.id)}
+                  aria-label={ui("完了にする", "Mark as done")}
+                  style={{
+                    width: "48px",
+                    borderRadius: "12px",
+                    border: "1px solid var(--accent-soft-strong)",
+                    background: "#fff",
+                    fontSize: "18px",
+                    cursor: "pointer",
+                  }}
+                >
+                  ✓
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* 今日のタスク一覧 */}
+          <h3 style={{ marginTop: "18px", fontSize: "13px", fontWeight: 700, color: "#68766D" }}>
+            {ui("今日のタスク", "Today's tasks")}
+          </h3>
+          <div style={{ display: "grid", gap: "8px", marginTop: "8px" }}>
+            {views.map((v) => (
+              <label
+                key={v.plan.id}
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  gap: "10px",
+                  padding: "10px 12px",
+                  borderRadius: "12px",
+                  border: "1px solid #E5E5EA",
+                  background: v.done ? "#F7F7F5" : "#fff",
+                  cursor: v.autoDone && !v.manualDone ? "default" : "pointer",
+                }}
+              >
+                <input
+                  type="checkbox"
+                  checked={v.done}
+                  disabled={v.autoDone && !v.manualDone}
+                  onChange={() => onToggle(v.plan.id)}
+                  style={{ width: "18px", height: "18px", accentColor: v.color, flexShrink: 0 }}
+                />
+                <span
+                  aria-hidden="true"
+                  style={{
+                    width: "9px",
+                    height: "9px",
+                    borderRadius: "50%",
+                    background: v.color,
+                    flexShrink: 0,
+                  }}
+                />
+                <span style={{ minWidth: 0, flex: 1 }}>
+                  <span
+                    style={{
+                      display: "block",
+                      fontSize: "14px",
+                      fontWeight: 600,
+                      overflow: "hidden",
+                      textOverflow: "ellipsis",
+                      whiteSpace: "nowrap",
+                      textDecoration: v.done ? "line-through" : "none",
+                      color: v.done ? "#8E8E93" : undefined,
+                    }}
+                  >
+                    {v.name}
+                  </span>
+                  <span style={{ display: "block", fontSize: "12px", color: "#8E8E93", marginTop: "2px" }}>
+                    {v.rangeText || `${v.dailyTarget}${v.unit}`}
+                    {v.estMinutes !== null && <>　·　{ui("約", "~")}{v.estMinutes}{ui("分", " min")}</>}
+                    {v.todayAmount > 0 && <>　·　{ui("今日", "Today")} {v.todayAmount}{v.unit}</>}
+                    {v.autoDone && !v.manualDone && <>　·　{ui("自動で完了", "Auto-completed")}</>}
+                  </span>
+                </span>
+                <Link
+                  href={v.isDeck ? "/" : "/materials"}
+                  aria-label={ui("学習を始める", "Start studying")}
+                  onClick={(e) => e.stopPropagation()}
+                  style={{
+                    display: "inline-flex",
+                    alignItems: "center",
+                    justifyContent: "center",
+                    width: "36px",
+                    height: "36px",
+                    borderRadius: "50%",
+                    background: "var(--accent-soft)",
+                    color: "var(--accent-dark)",
+                    textDecoration: "none",
+                    flexShrink: 0,
+                  }}
+                >
+                  ▶
+                </Link>
+              </label>
+            ))}
+          </div>
+        </>
+      )}
+
+      {/* 計画ペース */}
+      {allViews.length > 0 && (
+        <details open style={{ marginTop: "18px" }}>
+          <summary style={{ cursor: "pointer", fontSize: "13px", fontWeight: 700, color: "#68766D" }}>
+            {ui("計画ペース", "Plan pace")}
+          </summary>
+          <div style={{ display: "grid", gap: "12px", marginTop: "10px" }}>
+            {allViews.map((v) => (
+              <div key={v.plan.id}>
+                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px" }}>
+                  <span style={{ fontSize: "13px", fontWeight: 600, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                    <span
+                      aria-hidden="true"
+                      style={{
+                        display: "inline-block",
+                        width: "9px",
+                        height: "9px",
+                        borderRadius: "3px",
+                        background: v.color,
+                        marginRight: "6px",
+                      }}
+                    />
+                    {v.name}
+                  </span>
+                  <span
+                    style={{
+                      flexShrink: 0,
+                      fontSize: "11px",
+                      fontWeight: 700,
+                      padding: "3px 9px",
+                      borderRadius: "999px",
+                      background: "var(--accent-soft)",
+                      color: "var(--accent-dark)",
+                    }}
+                  >
+                    {v.paceBadge}
+                  </span>
+                </div>
+                <div
+                  style={{
+                    position: "relative",
+                    height: "8px",
+                    borderRadius: "999px",
+                    background: "#ECEEF0",
+                    marginTop: "6px",
+                  }}
+                  role="progressbar"
+                  aria-valuenow={v.actualPercent ?? 0}
+                  aria-label={v.name}
+                >
+                  {v.actualPercent !== null && (
+                    <div
+                      style={{
+                        height: "100%",
+                        width: `${v.actualPercent}%`,
+                        borderRadius: "999px",
+                        background: v.color,
+                      }}
+                    />
+                  )}
+                  <span
+                    aria-hidden="true"
+                    title={ui("予定ペース", "Planned pace")}
+                    style={{
+                      position: "absolute",
+                      left: `calc(${v.plannedPercent}% - 1px)`,
+                      top: "-3px",
+                      width: "2px",
+                      height: "14px",
+                      background: "#1D1D1F",
+                      borderRadius: "1px",
+                    }}
+                  />
+                </div>
+                <p style={{ marginTop: "4px", fontSize: "11px", color: "#8E8E93" }}>
+                  {v.actualPercent !== null
+                    ? `${v.covered} / ${v.total}${v.unit} · ${v.actualPercent}%`
+                    : ui("実績データなし（教材に学習範囲が記録されると進捗が出ます）", "No progress data yet")}
+                </p>
+              </div>
+            ))}
+          </div>
+        </details>
+      )}
+    </section>
   );
 }
 
