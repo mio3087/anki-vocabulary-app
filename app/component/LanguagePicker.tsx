@@ -28,7 +28,9 @@ export default function LanguagePicker() {
         id="sidebar-language-picker"
         value={language}
         onChange={(e) => setLanguage(e.target.value as AppLanguage)}
-        className="w-full rounded-xl border border-stone-200 bg-white px-3 py-3 text-sm text-stone-700 outline-none transition focus:border-stone-400"
+        className="w-full rounded-xl border border-stone-200
+          bg-white px-3 py-3 text-sm text-stone-700
+          outline-none transition focus:border-stone-400"
       >
         {languages.map((item) => (
           <option key={item.code} value={item.code}>

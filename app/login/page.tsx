@@ -380,7 +380,7 @@ export default function LoginPage() {
         );
       }
 
-      router.push("/");
+      router.push("/game");
     } catch (err) {
       showError(err);
     } finally {
@@ -460,7 +460,7 @@ export default function LoginPage() {
 
     try {
       await confirmation.confirm(smsCode.trim());
-      router.push("/");
+      router.push("/game");
     } catch (err) {
       showError(err);
     } finally {

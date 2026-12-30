@@ -609,53 +609,13 @@ const localeMap: Record<AppLanguage, string> = {
   "zh-TW": "zh-TW",
   es: "es-ES",
   it: "it-IT",
-  ko: "ko-KR",
-  fr: "fr-FR",
-  pt: "pt-PT",
-  id: "id-ID",
-  ig: "ig-NG",
-  "sv": "sv-SE",
-  "nb": "nb-NO",
-  "da": "da-DK",
-  "fi": "fi-FI",
-  "nl": "nl-NL",
-  "pl": "pl-PL",
-  "cs": "cs-CZ",
-  "ro": "ro-RO",
-  "hu": "hu-HU",
-  "hr": "hr-HR",
-  "sr": "sr-Latn-RS",
-  "bg": "bg-BG",
-  "sk": "sk-SK",
-  "lt": "lt-LT",
-  "lv": "lv-LV",
-  "et": "et-EE",
-  "is": "is-IS",
-  "ca": "ca-ES",
-  "el": "el-GR",
-  "tr": "tr-TR",
-  "ru": "ru-RU",
-  "uk": "uk-UA",
-  "ar": "ar-SA",
-  "hi": "hi-IN",
-  "bn": "bn-BD",
-  "ur": "ur-PK",
-  "fa": "fa-IR",
-  "he": "he-IL",
-  "th": "th-TH",
-  "vi": "vi-VN",
-  "ms": "ms-MY",
-  "fil": "fil-PH",
-  "yo": "yo-NG",
-  "ha": "ha-NG",
-  "sw": "sw-KE",
 };
 
 export default function TasksPage() {
   const { language } = useAppLanguage();
 
   // 日本語の翻訳は必ず存在するため、未対応言語は日本語に切り替える
-  const tr: Translation = translations[language] ?? translations.en ?? translations.ja;
+  const tr: Translation = translations[language] ?? translations.ja;
 
   const msg = (
     key: string,
