@@ -1739,6 +1739,7 @@ export default function StudyDataPage() {
   const locale = localeMap[currentLanguage];
 
   const [studyRecords, setStudyRecords] = useState<StudyRecord[]>([]);
+  const [deckLanguages, setDeckLanguages] = useState<Record<string, string>>({});
   const [calendarMonth, setCalendarMonth] = useState(() => {
     const now = new Date();
     return new Date(now.getFullYear(), now.getMonth(), 1);
@@ -1785,7 +1786,16 @@ export default function StudyDataPage() {
   useEffect(() => {
     async function loadRecords() {
       try {
-        const snapshot = await getDocs(collection(db, "studyRecords"));
+        const [snapshot, deckSnapshot] = await Promise.all([
+          getDocs(collection(db, "studyRecords")),
+          getDocs(collection(db, "decks")),
+        ]);
+        const languages: Record<string, string> = {};
+        for (const item of deckSnapshot.docs) {
+          const data = item.data();
+          languages[data.name || item.id] = data.language || "";
+        }
+        setDeckLanguages(languages);
 
         const records: StudyRecord[] = snapshot.docs.map((item) => {
           const data = item.data();
@@ -1860,11 +1870,13 @@ export default function StudyDataPage() {
     0
   );
 
-  const byDate = new Map<string, { answered: number; duration: number; sessions: number }>();
+  const byDate = new Map<string, { answered: number; correct: number; incorrect: number; duration: number; sessions: number }>();
   for (const record of studyRecords) {
     if (!record.date) continue;
-    const entry = byDate.get(record.date) ?? { answered: 0, duration: 0, sessions: 0 };
+    const entry = byDate.get(record.date) ?? { answered: 0, correct: 0, incorrect: 0, duration: 0, sessions: 0 };
     entry.answered += record.answered;
+    entry.correct += record.correct;
+    entry.incorrect += record.incorrect;
     entry.duration += record.duration;
     entry.sessions += 1;
     byDate.set(record.date, entry);
@@ -1882,6 +1894,32 @@ export default function StudyDataPage() {
   const visibleRecords = selectedDate
     ? studyRecords.filter((record) => record.date === selectedDate)
     : studyRecords;
+  const selectedDay = selectedDate ? byDate.get(selectedDate) : undefined;
+  const selectedDayDecks = (() => {
+    if (!selectedDate) return [];
+    const map = new Map<string, { deckName: string; language: string; answered: number; correct: number; incorrect: number; duration: number; sessions: number }>();
+    for (const record of visibleRecords) {
+      const name = record.deckName || text.noDeckName;
+      const entry = map.get(name) ?? {
+        deckName: name,
+        language: deckLanguages[record.deckName] || "",
+        answered: 0, correct: 0, incorrect: 0, duration: 0, sessions: 0,
+      };
+      entry.answered += record.answered;
+      entry.correct += record.correct;
+      entry.incorrect += record.incorrect;
+      entry.duration += record.duration;
+      entry.sessions += 1;
+      map.set(name, entry);
+    }
+    return [...map.values()].sort((a, b) => b.answered - a.answered);
+  })();
+  const languageName = (code: string) => {
+    if (!code) return "";
+    try {
+      return new Intl.DisplayNames([locale], { type: "language" }).of(code.split("-")[0]) ?? code;
+    } catch { return code; }
+  };
 
   const overallRate =
     totalAnswered > 0
@@ -1994,6 +2032,31 @@ export default function StudyDataPage() {
               <button type="button" className="study-data-cal-clear" onClick={() => setSelectedDate(null)}>
                 {formatDate(selectedDate)} · {text.clearFilter}
               </button>
+            ) : null}
+            {selectedDate && selectedDay ? (
+              <div className="study-data-day-detail">
+                <div className="study-data-day-stats">
+                  <span>{text.answered} <strong>{formatNumber(selectedDay.answered)}{text.questions}</strong></span>
+                  <span>{text.correct} <strong>{formatNumber(selectedDay.correct)}{text.questions}</strong></span>
+                  <span>{text.incorrect} <strong>{formatNumber(selectedDay.incorrect)}{text.questions}</strong></span>
+                  <span>{text.accuracy} <strong>{selectedDay.answered > 0 ? Math.round((selectedDay.correct / selectedDay.answered) * 100) : 0}%</strong></span>
+                  <span>{text.studyTime} <strong>{formatDuration(selectedDay.duration)}</strong></span>
+                  <span><strong>{formatNumber(selectedDay.sessions)}</strong> {text.sessions}</span>
+                </div>
+                <div className="study-data-day-decks">
+                  {selectedDayDecks.map((deck) => (
+                    <div key={deck.deckName} className="study-data-day-deck">
+                      <span className="study-data-day-deck-name">
+                        {deck.deckName}
+                        {deck.language ? <small>{languageName(deck.language)}</small> : null}
+                      </span>
+                      <span>
+                        {formatNumber(deck.answered)}{text.questions} · {text.accuracy} {deck.answered > 0 ? Math.round((deck.correct / deck.answered) * 100) : 0}% · {formatDuration(deck.duration)}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
             ) : null}
           </section>
 
@@ -2347,6 +2410,42 @@ export default function StudyDataPage() {
         .study-data-cal-day.level-3 { background: var(--anki-theme-dark); color: #fff; }
         .study-data-cal-day.is-today { border-color: var(--anki-theme-dark); }
         .study-data-cal-day.is-selected { outline: 2px solid var(--anki-theme-dark); outline-offset: 1px; }
+        .study-data-day-detail {
+          margin-top: 12px;
+          padding: 16px;
+          border: 1px solid #e6e9e4;
+          border-radius: 18px;
+          background: #fff;
+        }
+        .study-data-day-stats {
+          display: flex;
+          flex-wrap: wrap;
+          gap: 8px 20px;
+          color: #69736b;
+          font-size: 13px;
+          padding-bottom: 12px;
+          border-bottom: 1px solid #eef1ec;
+        }
+        .study-data-day-stats strong { color: #292f2b; }
+        .study-data-day-decks { display: grid; gap: 10px; padding-top: 12px; }
+        .study-data-day-deck {
+          display: flex;
+          flex-wrap: wrap;
+          justify-content: space-between;
+          gap: 4px 16px;
+          color: #69736b;
+          font-size: 12px;
+        }
+        .study-data-day-deck-name { color: #292f2b; font-size: 14px; font-weight: 600; }
+        .study-data-day-deck-name small {
+          margin-left: 8px;
+          padding: 2px 8px;
+          border-radius: 999px;
+          background: var(--anki-theme-light);
+          color: var(--anki-theme-dark);
+          font-size: 11px;
+          font-weight: 600;
+        }
         .study-data-cal-clear {
           margin-top: 10px;
           padding: 8px 14px;
