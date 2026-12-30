@@ -17,7 +17,47 @@ export type AppLanguage =
   | "zh-CN"
   | "zh-TW"
   | "es"
-  | "it";
+  | "it"
+  | "ko"
+  | "fr"
+  | "pt"
+  | "id"
+  | "ig"
+  | "sv"
+  | "nb"
+  | "da"
+  | "fi"
+  | "nl"
+  | "pl"
+  | "cs"
+  | "ro"
+  | "hu"
+  | "hr"
+  | "sr"
+  | "bg"
+  | "sk"
+  | "lt"
+  | "lv"
+  | "et"
+  | "is"
+  | "ca"
+  | "el"
+  | "tr"
+  | "ru"
+  | "uk"
+  | "ar"
+  | "hi"
+  | "bn"
+  | "ur"
+  | "fa"
+  | "he"
+  | "th"
+  | "vi"
+  | "ms"
+  | "fil"
+  | "yo"
+  | "ha"
+  | "sw";
 
 // 言語設定の型
 type LanguageContextType = {
@@ -43,7 +83,52 @@ const SUPPORTED_LANGUAGES: AppLanguage[] = [
   "zh-TW",
   "es",
   "it",
+  "ko",
+  "fr",
+  "pt",
+  "id",
+  "ig",
+  "sv",
+  "nb",
+  "da",
+  "fi",
+  "nl",
+  "pl",
+  "cs",
+  "ro",
+  "hu",
+  "hr",
+  "sr",
+  "bg",
+  "sk",
+  "lt",
+  "lv",
+  "et",
+  "is",
+  "ca",
+  "el",
+  "tr",
+  "ru",
+  "uk",
+  "ar",
+  "hi",
+  "bn",
+  "ur",
+  "fa",
+  "he",
+  "th",
+  "vi",
+  "ms",
+  "fil",
+  "yo",
+  "ha",
+  "sw",
 ];
+
+// RTL（右から左）言語
+export const RTL_LANGUAGES: AppLanguage[] = ["ar", "ur", "fa", "he"];
+export const isRtlLanguage = (language: AppLanguage) =>
+  RTL_LANGUAGES.includes(language);
 
 // Context
 const LanguageContext =
@@ -118,6 +203,12 @@ export function AppLanguageProvider({
       );
     };
   }, []);
+
+  // RTL言語では表示方向を切り替える
+  useEffect(() => {
+    document.documentElement.dir = isRtlLanguage(language) ? "rtl" : "ltr";
+    document.documentElement.lang = language;
+  }, [language]);
 
   // 言語変更
   const setLanguage = (newLanguage: AppLanguage) => {
