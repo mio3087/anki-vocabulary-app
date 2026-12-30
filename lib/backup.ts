@@ -206,21 +206,23 @@ export async function createBackup(
     materials,
     tasks,
   ] = await Promise.all([
-    readCollection(["decks"]),
-    readCollection(["folders"]),
-    readCollection(["words"]),
+    readCollection(["users", uid, "decks"]),
+    readCollection(["users", uid, "folders"]),
+    readCollection(["users", uid, "words"]),
     readCollection(["users", uid, "materials"]),
     readCollection(["users", uid, "tasks"]),
   ]);
 
-  // カレンダー
-  const calendarSnapshot = await getDoc(
-    doc(db, "calendarData", uid)
-  );
-
-  const calendarData = calendarSnapshot.exists()
-    ? serializeValue(calendarSnapshot.data()) as Record<string, unknown>
-    : null;
+  // カレンダー（旧データ。読めなくてもバックアップは続行）
+  let calendarData: Record<string, unknown> | null = null;
+  try {
+    const calendarSnapshot = await getDoc(doc(db, "calendarData", uid));
+    calendarData = calendarSnapshot.exists()
+      ? serializeValue(calendarSnapshot.data()) as Record<string, unknown>
+      : null;
+  } catch {
+    warnings.push("旧カレンダーデータは読み込めませんでした。");
+  }
 
   // Little Moments
   let littleMoments: Record<string, unknown> | null = null;
@@ -478,17 +480,17 @@ export async function restoreBackup(
   // 既存のデータは削除せず、同じIDのデータを更新する
 
   const decks = await restoreCollection(
-    ["decks"],
+    ["users", uid, "decks"],
     backup.firestore.decks
   );
 
   const folders = await restoreCollection(
-    ["folders"],
+    ["users", uid, "folders"],
     backup.firestore.folders
   );
 
   const words = await restoreCollection(
-    ["words"],
+    ["users", uid, "words"],
     backup.firestore.words
   );
 
@@ -505,15 +507,16 @@ export async function restoreBackup(
   let calendarDataRestored = false;
 
   if (backup.firestore.calendarData !== null) {
-    await setDoc(
-      doc(db, "calendarData", uid),
-      deserializeValue(
-        backup.firestore.calendarData
-      ) as DocumentData,
-      { merge: true }
-    );
-
-    calendarDataRestored = true;
+    try {
+      await setDoc(
+        doc(db, "calendarData", uid),
+        deserializeValue(backup.firestore.calendarData) as DocumentData,
+        { merge: true }
+      );
+      calendarDataRestored = true;
+    } catch {
+      warnings.push("旧カレンダーデータは復元できませんでした。");
+    }
   }
 
   let littleMomentsRestored = false;
