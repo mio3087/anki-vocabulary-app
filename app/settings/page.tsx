@@ -18,6 +18,14 @@ const presets = [
   { name: "blue", color: "#647A91" },
   { name: "lavender", color: "#8B7DB8" },
   { name: "monochrome", color: "#454A46" },
+  { name: "pink", color: "#C48A9A" },
+  { name: "mauve", color: "#9B7B9E" },
+  { name: "emerald", color: "#2E8B74" },
+  { name: "teal", color: "#3E7C86" },
+  { name: "coral", color: "#D9826B" },
+  { name: "burgundy", color: "#7E3B4C" },
+  { name: "navy", color: "#34495E" },
+  { name: "mustard", color: "#C2A15C" },
 ];
 
 const appLanguages: { value: AppLanguage; label: string }[] = [
@@ -100,7 +108,7 @@ const translations = {
     speechRate: "音声の再生速度",
     slow: "ゆっくり 0.5倍",
     standard: "標準 1.0倍",
-    fast: "速い 2.0倍",
+    fast: "速い 1.5倍",
     previewVoice: "音声を試聴",
     voiceUnsupported: "このブラウザーでは音声読み上げに対応していません。",
     language: "言語",
@@ -181,7 +189,7 @@ const translations = {
     speechRate: "Wiedergabegeschwindigkeit",
     slow: "Langsam 0,5×",
     standard: "Normal 1,0×",
-    fast: "Schnell 2,0×",
+    fast: "Schnell 1,5×",
     previewVoice: "Stimme testen",
     voiceUnsupported: "Dieser Browser unterstützt keine Sprachausgabe.",
     language: "Sprache",
@@ -262,7 +270,7 @@ const translations = {
     speechRate: "Speech rate",
     slow: "Slow 0.5×",
     standard: "Normal 1.0×",
-    fast: "Fast 2.0×",
+    fast: "Fast 1.5×",
     previewVoice: "Preview voice",
     voiceUnsupported: "This browser does not support text-to-speech.",
     language: "Language",
@@ -343,7 +351,7 @@ const translations = {
     speechRate: "语音播放速度",
     slow: "慢速 0.5倍",
     standard: "标准 1.0倍",
-    fast: "快速 2.0倍",
+    fast: "快速 1.5倍",
     previewVoice: "试听语音",
     voiceUnsupported: "此浏览器不支持语音朗读。",
     language: "语言",
@@ -424,7 +432,7 @@ const translations = {
     speechRate: "語音播放速度",
     slow: "慢速 0.5倍",
     standard: "標準 1.0倍",
-    fast: "快速 2.0倍",
+    fast: "快速 1.5倍",
     previewVoice: "試聽語音",
     voiceUnsupported: "此瀏覽器不支援語音朗讀。",
     language: "語言",
@@ -505,7 +513,7 @@ const translations = {
     speechRate: "Velocidad de reproducción",
     slow: "Lento 0,5×",
     standard: "Normal 1,0×",
-    fast: "Rápido 2,0×",
+    fast: "Rápido 1,5×",
     previewVoice: "Probar voz",
     voiceUnsupported: "Este navegador no admite la lectura en voz alta.",
     language: "Idioma",
@@ -586,7 +594,7 @@ const translations = {
     speechRate: "음성 재생 속도",
     slow: "느리게 0.5배",
     standard: "표준 1.0배",
-    fast: "빠르게 2.0배",
+    fast: "빠르게 1.5배",
     previewVoice: "음성 미리 듣기",
     voiceUnsupported: "이 브라우저에서는 음성 읽어주기를 지원하지 않습니다.",
     language: "언어",
@@ -667,7 +675,7 @@ const translations = {
     speechRate: "Vitesse de lecture",
     slow: "Lent 0,5×",
     standard: "Normal 1,0×",
-    fast: "Rapide 2,0×",
+    fast: "Rapide 1,5×",
     previewVoice: "Écouter la voix",
     voiceUnsupported: "Ce navigateur ne prend pas en charge la lecture à voix haute.",
     language: "Langue",
@@ -748,7 +756,7 @@ const translations = {
     speechRate: "Velocità di riproduzione",
     slow: "Lenta 0,5×",
     standard: "Normale 1,0×",
-    fast: "Veloce 2,0×",
+    fast: "Veloce 1,5×",
     previewVoice: "Prova la voce",
     voiceUnsupported: "Questo browser non supporta la lettura ad alta voce.",
     language: "Lingua",
@@ -829,7 +837,7 @@ const translations = {
     speechRate: "Velocidade de reprodução",
     slow: "Lento 0,5×",
     standard: "Normal 1,0×",
-    fast: "Rápido 2,0×",
+    fast: "Rápido 1,5×",
     previewVoice: "Ouvir a voz",
     voiceUnsupported: "Este navegador não suporta a leitura em voz alta.",
     language: "Idioma",
@@ -910,7 +918,7 @@ const translations = {
     speechRate: "Kecepatan suara",
     slow: "Lambat 0,5×",
     standard: "Normal 1,0×",
-    fast: "Cepat 2,0×",
+    fast: "Cepat 1,5×",
     previewVoice: "Dengarkan suara",
     voiceUnsupported: "Browser ini tidak mendukung pembacaan suara.",
     language: "Bahasa",
@@ -991,7 +999,7 @@ const translations = {
     speechRate: "Ọsọ ụda",
     slow: "Nwayọ 0.5x",
     standard: "Nkịtị 1.0x",
-    fast: "Ọsọ 2.0x",
+    fast: "Ọsọ 1.5x",
     previewVoice: "Gee ụda ntị",
     voiceUnsupported: "Ihe nchọgharị a anaghị akwado ịgụ ụda.",
     language: "Asụsụ",
@@ -1072,7 +1080,7 @@ const translations = {
     "speechRate": "Talhastighet",
     "slow": "Långsam 0.5×",
     "standard": "Normal 1.0×",
-    "fast": "Snabb 2.0×",
+    "fast": "Snabb 1.5×",
     "previewVoice": "Förhandslyssna på rösten",
     "voiceUnsupported": "Denna webbläsare stöder inte text-till-tal.",
     "language": "Språk",
@@ -1153,7 +1161,7 @@ const translations = {
     "speechRate": "Talehastighet",
     "slow": "Sakte 0.5×",
     "standard": "Normal 1.0×",
-    "fast": "Rask 2.0×",
+    "fast": "Rask 1.5×",
     "previewVoice": "Forhåndslytt til stemmen",
     "voiceUnsupported": "Denne nettleseren støtter ikke tekst-til-tale.",
     "language": "Språk",
@@ -1234,7 +1242,7 @@ const translations = {
     "speechRate": "Talehastighed",
     "slow": "Langsom 0.5×",
     "standard": "Normal 1.0×",
-    "fast": "Hurtig 2.0×",
+    "fast": "Hurtig 1.5×",
     "previewVoice": "Forhåndslyt til stemmen",
     "voiceUnsupported": "Denne browser understøtter ikke tekst-til-tale.",
     "language": "Sprog",
@@ -1315,7 +1323,7 @@ const translations = {
     "speechRate": "Puhenopeus",
     "slow": "Hidas 0.5×",
     "standard": "Normaali 1.0×",
-    "fast": "Nopea 2.0×",
+    "fast": "Nopea 1.5×",
     "previewVoice": "Esikuuntele ääntä",
     "voiceUnsupported": "Tämä selain ei tue tekstistä puheeksi -toimintoa.",
     "language": "Kieli",
@@ -1396,7 +1404,7 @@ const translations = {
     "speechRate": "Spreeksnelheid",
     "slow": "Langzaam 0.5×",
     "standard": "Normaal 1.0×",
-    "fast": "Snel 2.0×",
+    "fast": "Snel 1.5×",
     "previewVoice": "Stem beluisteren",
     "voiceUnsupported": "Deze browser ondersteunt geen tekst-naar-spraak.",
     "language": "Taal",
@@ -1477,7 +1485,7 @@ const translations = {
     "speechRate": "Szybkość mowy",
     "slow": "Wolno 0.5×",
     "standard": "Normalnie 1.0×",
-    "fast": "Szybko 2.0×",
+    "fast": "Szybko 1.5×",
     "previewVoice": "Podgląd głosu",
     "voiceUnsupported": "Ta przeglądarka nie obsługuje zamiany tekstu na mowę.",
     "language": "Język",
@@ -1558,7 +1566,7 @@ const translations = {
     "speechRate": "Rychlost řeči",
     "slow": "Pomalu 0.5×",
     "standard": "Normálně 1.0×",
-    "fast": "Rychle 2.0×",
+    "fast": "Rychle 1.5×",
     "previewVoice": "Náhled hlasu",
     "voiceUnsupported": "Tento prohlížeč nepodporuje převod textu na řeč.",
     "language": "Jazyk",
@@ -1642,7 +1650,7 @@ const translations = {
     "exportError": "Copia a eșuat. Încearcă din nou.",
     "exportLoginRequired": "Trebuie să fii conectat pentru a crea o copie.",
     "exportSuccess": "Fișierul de copie a fost descărcat.",
-    "fast": "Rapid 2.0×",
+    "fast": "Rapid 1.5×",
     "folders": "Dosare",
     "howTo": "Cum se folosește",
     "howToBody": "Alege un pachet și atinge un mod de studiu. Importă-ți propriile cuvinte cu CSV sau JSON și fă oricând o copie din Date.",
@@ -1723,7 +1731,7 @@ const translations = {
     "exportError": "A mentés sikertelen. Próbáld újra.",
     "exportLoginRequired": "Mentés létrehozásához be kell jelentkezned.",
     "exportSuccess": "A mentésfájl letöltődött.",
-    "fast": "Gyors 2.0×",
+    "fast": "Gyors 1.5×",
     "folders": "Mappák",
     "howTo": "Használat",
     "howToBody": "Válassz egy csomagot, és koppints egy tanulási módra. Importáld saját szavaidat CSV-vel vagy JSON-nal, és bármikor készíts mentést az Adatoknál.",
@@ -1801,7 +1809,7 @@ const translations = {
     "speechRate": "Brzina govora",
     "slow": "Sporo 0.5×",
     "standard": "Normalno 1.0×",
-    "fast": "Brzo 2.0×",
+    "fast": "Brzo 1.5×",
     "previewVoice": "Pregled glasa",
     "voiceUnsupported": "Ovaj preglednik ne podržava pretvaranje teksta u govor.",
     "language": "Jezik",
@@ -1882,7 +1890,7 @@ const translations = {
     "speechRate": "Brzina govora",
     "slow": "Sporo 0.5×",
     "standard": "Normalno 1.0×",
-    "fast": "Brzo 2.0×",
+    "fast": "Brzo 1.5×",
     "previewVoice": "Pregled glasa",
     "voiceUnsupported": "Ovaj pregledač ne podržava pretvaranje teksta u govor.",
     "language": "Jezik",
@@ -1966,7 +1974,7 @@ const translations = {
     "exportError": "Резервното копие не успя. Опитай отново.",
     "exportLoginRequired": "Трябва да си влязъл, за да създадеш резервно копие.",
     "exportSuccess": "Файлът с резервно копие беше изтеглен.",
-    "fast": "Бързо 2.0×",
+    "fast": "Бързо 1.5×",
     "folders": "Папки",
     "howTo": "Как се използва",
     "howToBody": "Избери комплект и докосни режим на учене. Импортирай собствени думи с CSV или JSON и прави резервно копие по всяко време от Данни.",
@@ -2044,7 +2052,7 @@ const translations = {
     "speechRate": "Rýchlosť reči",
     "slow": "Pomaly 0.5×",
     "standard": "Normálne 1.0×",
-    "fast": "Rýchlo 2.0×",
+    "fast": "Rýchlo 1.5×",
     "previewVoice": "Náhľad hlasu",
     "voiceUnsupported": "Tento prehliadač nepodporuje prevod textu na reč.",
     "language": "Jazyk",
@@ -2125,7 +2133,7 @@ const translations = {
     "speechRate": "Kalbos greitis",
     "slow": "Lėtai 0.5×",
     "standard": "Normaliai 1.0×",
-    "fast": "Greitai 2.0×",
+    "fast": "Greitai 1.5×",
     "previewVoice": "Balso peržiūra",
     "voiceUnsupported": "Ši naršyklė nepalaiko teksto vertimo į kalbą.",
     "language": "Kalba",
@@ -2206,7 +2214,7 @@ const translations = {
     "speechRate": "Runas ātrums",
     "slow": "Lēni 0.5×",
     "standard": "Normāli 1.0×",
-    "fast": "Ātri 2.0×",
+    "fast": "Ātri 1.5×",
     "previewVoice": "Balss priekšskatījums",
     "voiceUnsupported": "Šī pārlūkprogramma neatbalsta teksta pārvēršanu runā.",
     "language": "Valoda",
@@ -2287,7 +2295,7 @@ const translations = {
     "speechRate": "Kõnekiirus",
     "slow": "Aeglane 0.5×",
     "standard": "Tavaline 1.0×",
-    "fast": "Kiire 2.0×",
+    "fast": "Kiire 1.5×",
     "previewVoice": "Hääle eelkuulamine",
     "voiceUnsupported": "See brauser ei toeta teksti kõneks muutmist.",
     "language": "Keel",
@@ -2368,7 +2376,7 @@ const translations = {
     "speechRate": "Talhraði",
     "slow": "Hægt 0.5×",
     "standard": "Venjulegt 1.0×",
-    "fast": "Hratt 2.0×",
+    "fast": "Hratt 1.5×",
     "previewVoice": "Forskoða rödd",
     "voiceUnsupported": "Þessi vafri styður ekki texta-í-tal.",
     "language": "Tungumál",
@@ -2452,7 +2460,7 @@ const translations = {
     "exportError": "La còpia ha fallat. Torna-ho a provar.",
     "exportLoginRequired": "Has d'haver iniciat la sessió per crear una còpia.",
     "exportSuccess": "El fitxer de còpia s'ha descarregat.",
-    "fast": "Ràpida 2.0×",
+    "fast": "Ràpida 1.5×",
     "folders": "Carpetes",
     "howTo": "Com s'utilitza",
     "howToBody": "Tria un mall i toca un mode d'estudi. Importa les teves paraules amb CSV o JSON i fes una còpia quan vulguis des de Dades.",
@@ -2533,7 +2541,7 @@ const translations = {
     "exportError": "Το αντίγραφο απέτυχε. Δοκίμασε ξανά.",
     "exportLoginRequired": "Πρέπει να είσαι συνδεδεμένος για να δημιουργήσεις αντίγραφο.",
     "exportSuccess": "Το αρχείο αντιγράφου κατέβηκε.",
-    "fast": "Γρήγορη 2.0×",
+    "fast": "Γρήγορη 1.5×",
     "folders": "Φάκελοι",
     "howTo": "Πώς να το χρησιμοποιήσεις",
     "howToBody": "Διάλεξε ένα σετ και πάτα έναν τρόπο μελέτης. Εισήγαγε δικές σου λέξεις με CSV ή JSON και κάνε αντίγραφο οποτεδήποτε από τα Δεδομένα.",
@@ -2611,7 +2619,7 @@ const translations = {
     "speechRate": "Konuşma hızı",
     "slow": "Yavaş 0.5×",
     "standard": "Normal 1.0×",
-    "fast": "Hızlı 2.0×",
+    "fast": "Hızlı 1.5×",
     "previewVoice": "Sesi önizle",
     "voiceUnsupported": "Bu tarayıcı metin okumayı desteklemiyor.",
     "language": "Dil",
@@ -2692,7 +2700,7 @@ const translations = {
     "speechRate": "Скорость речи",
     "slow": "Медленно 0.5×",
     "standard": "Обычно 1.0×",
-    "fast": "Быстро 2.0×",
+    "fast": "Быстро 1.5×",
     "previewVoice": "Прослушать голос",
     "voiceUnsupported": "Этот браузер не поддерживает синтез речи.",
     "language": "Язык",
@@ -2773,7 +2781,7 @@ const translations = {
     "speechRate": "Швидкість мовлення",
     "slow": "Повільно 0.5×",
     "standard": "Звичайно 1.0×",
-    "fast": "Швидко 2.0×",
+    "fast": "Швидко 1.5×",
     "previewVoice": "Прослухати голос",
     "voiceUnsupported": "Цей браузер не підтримує синтез мовлення.",
     "language": "Мова",
@@ -2854,7 +2862,7 @@ const translations = {
     "speechRate": "سرعة الكلام",
     "slow": "بطيء 0.5×",
     "standard": "عادي 1.0×",
-    "fast": "سريع 2.0×",
+    "fast": "سريع 1.5×",
     "previewVoice": "معاينة الصوت",
     "voiceUnsupported": "هذا المتصفح لا يدعم تحويل النص إلى كلام.",
     "language": "اللغة",
@@ -2938,7 +2946,7 @@ const translations = {
     "exportError": "बैकअप विफल। फिर कोशिश करें।",
     "exportLoginRequired": "बैकअप बनाने के लिए लॉग इन ज़रूरी है।",
     "exportSuccess": "बैकअप फ़ाइल डाउनलोड हो गई।",
-    "fast": "तेज़ 2.0×",
+    "fast": "तेज़ 1.5×",
     "folders": "फ़ोल्डर",
     "howTo": "कैसे इस्तेमाल करें",
     "howToBody": "डेक चुनकर अध्ययन मोड टैप करें। CSV या JSON से अपने शब्द आयात करें, और डेटा से कभी भी बैकअप लें।",
@@ -3019,7 +3027,7 @@ const translations = {
     "exportError": "ব্যাকআপ ব্যর্থ। আবার চেষ্টা করুন।",
     "exportLoginRequired": "ব্যাকআপ তৈরিতে লগ ইন করতে হবে।",
     "exportSuccess": "ব্যাকআপ ফাইল ডাউনলোড হয়েছে।",
-    "fast": "দ্রুত 2.0×",
+    "fast": "দ্রুত 1.5×",
     "folders": "ফোল্ডার",
     "howTo": "কীভাবে ব্যবহার করবেন",
     "howToBody": "ডেক বেছে পড়ার মোডে ট্যাপ করুন। CSV বা JSON দিয়ে নিজের শব্দ আমদানি করুন, ডেটা থেকে যেকোনো সময় ব্যাকআপ নিন।",
@@ -3097,7 +3105,7 @@ const translations = {
     "speechRate": "تقریر کی رفتار",
     "slow": "آہستہ 0.5×",
     "standard": "عام 1.0×",
-    "fast": "تیز 2.0×",
+    "fast": "تیز 1.5×",
     "previewVoice": "آواز کا جائزہ",
     "voiceUnsupported": "یہ براؤزر متن سے تقریر کی معاونت نہیں کرتا۔",
     "language": "زبان",
@@ -3178,7 +3186,7 @@ const translations = {
     "speechRate": "سرعت گفتار",
     "slow": "آهسته 0.5×",
     "standard": "معمولی 1.0×",
-    "fast": "سریع 2.0×",
+    "fast": "سریع 1.5×",
     "previewVoice": "پیش‌نمایش صدا",
     "voiceUnsupported": "این مرورگر از تبدیل متن به گفتار پشتیبانی نمی‌کند.",
     "language": "زبان",
@@ -3262,7 +3270,7 @@ const translations = {
     "exportError": "הגיבוי נכשל. נסה שוב.",
     "exportLoginRequired": "יש להתחבר כדי ליצור גיבוי.",
     "exportSuccess": "קובץ הגיבוי הורד.",
-    "fast": "מהיר 2.0×",
+    "fast": "מהיר 1.5×",
     "folders": "תיקיות",
     "howTo": "איך להשתמש",
     "howToBody": "בחר חפיסה והקש על מצב לימוד. ייבא מילים משלך באמצעות CSV או JSON, וגבה בכל עת מ\"נתונים\".",
@@ -3343,7 +3351,7 @@ const translations = {
     "exportError": "สำรองข้อมูลล้มเหลว โปรดลองอีกครั้ง",
     "exportLoginRequired": "ต้องเข้าสู่ระบบเพื่อสร้างข้อมูลสำรอง",
     "exportSuccess": "ดาวน์โหลดไฟล์สำรองแล้ว",
-    "fast": "เร็ว 2.0×",
+    "fast": "เร็ว 1.5×",
     "folders": "โฟลเดอร์",
     "howTo": "วิธีใช้",
     "howToBody": "เลือกชุดและแตะโหมดเรียน นำเข้าคำของคุณด้วย CSV หรือ JSON และสำรองข้อมูลได้ทุกเมื่อจากข้อมูล",
@@ -3424,7 +3432,7 @@ const translations = {
     "exportError": "Sao lưu thất bại. Vui lòng thử lại.",
     "exportLoginRequired": "Bạn phải đăng nhập để tạo bản sao lưu.",
     "exportSuccess": "Đã tải tệp sao lưu.",
-    "fast": "Nhanh 2.0×",
+    "fast": "Nhanh 1.5×",
     "folders": "Thư mục",
     "howTo": "Cách dùng",
     "howToBody": "Chọn bộ và chạm chế độ học. Nhập từ của bạn bằng CSV hoặc JSON, sao lưu bất cứ lúc nào từ Dữ liệu.",
@@ -3502,7 +3510,7 @@ const translations = {
     "speechRate": "Kadar pertuturan",
     "slow": "Perlahan 0.5×",
     "standard": "Biasa 1.0×",
-    "fast": "Laju 2.0×",
+    "fast": "Laju 1.5×",
     "previewVoice": "Pratonton suara",
     "voiceUnsupported": "Pelayar ini tidak menyokong teks-ke-pertuturan.",
     "language": "Bahasa",
@@ -3583,7 +3591,7 @@ const translations = {
     "speechRate": "Bilis ng pagsasalita",
     "slow": "Mabagal 0.5×",
     "standard": "Normal 1.0×",
-    "fast": "Mabilis 2.0×",
+    "fast": "Mabilis 1.5×",
     "previewVoice": "I-preview ang boses",
     "voiceUnsupported": "Hindi sinusuportahan ng browser na ito ang text-to-speech.",
     "language": "Wika",
@@ -3664,7 +3672,7 @@ const translations = {
     "speechRate": "Ìyára ìsọ̀rọ̀",
     "slow": "Lọ́ra 0.5×",
     "standard": "Dédé 1.0×",
-    "fast": "Yára 2.0×",
+    "fast": "Yára 1.5×",
     "previewVoice": "Gbọ́ ohùn náà ṣáájú",
     "voiceUnsupported": "Browser yìí kò ṣe àtìlẹ́yìn ìyípadà ọ̀rọ̀ sí ohùn.",
     "language": "Èdè",
@@ -3745,7 +3753,7 @@ const translations = {
     "speechRate": "Gudun magana",
     "slow": "A hankali 0.5×",
     "standard": "Na yau da kullun 1.0×",
-    "fast": "Da sauri 2.0×",
+    "fast": "Da sauri 1.5×",
     "previewVoice": "Gwada murya",
     "voiceUnsupported": "Wannan browser ba ya goyi bayan rubutu-zuwa-murya.",
     "language": "Harshe",
@@ -3826,7 +3834,7 @@ const translations = {
     "speechRate": "Kasi ya usemi",
     "slow": "Polepole 0.5×",
     "standard": "Kawaida 1.0×",
-    "fast": "Haraka 2.0×",
+    "fast": "Haraka 1.5×",
     "previewVoice": "Sikiliza sauti",
     "voiceUnsupported": "Kivinjari hiki hakitumii maandishi-kwa-usemi.",
     "language": "Lugha",
@@ -3973,11 +3981,11 @@ export default function SettingsPage() {
     if (
       Number.isFinite(rate) &&
       rate >= 0.5 &&
-      rate <= 2.0 &&
       Math.round((rate - 0.5) / 0.25) ===
         (rate - 0.5) / 0.25
     ) {
-      setSpeechRate(rate);
+      // 旧上限2.0で保存された値は新しい上限1.5に丸める
+      setSpeechRate(Math.min(rate, 1.5));
     }
 
     const storedAppLanguage = read("anki-app-language", "ja");
@@ -4185,19 +4193,25 @@ export default function SettingsPage() {
             <div
               style={{
                 display: "grid",
-                gridTemplateColumns:
-                  "repeat(auto-fit, minmax(125px, 1fr))",
+                gridTemplateColumns: "repeat(6, 1fr)",
                 gap: "10px",
+                justifyItems: "center",
               }}
             >
               {presets.map((preset) => {
                 const active =
                   themeColor.toUpperCase() === preset.color;
+                const presetName =
+                  preset.name in t.presets
+                    ? t.presets[preset.name as keyof typeof t.presets]
+                    : preset.color;
 
                 return (
                   <button
                     key={preset.color}
                     type="button"
+                    title={presetName}
+                    aria-label={presetName}
                     onClick={() => {
                       setThemeColor(preset.color);
                       setCustomColor(preset.color);
@@ -4205,33 +4219,27 @@ export default function SettingsPage() {
                     }}
                     aria-pressed={active}
                     style={{
+                      width: "44px",
+                      height: "44px",
+                      borderRadius: "50%",
+                      background: preset.color,
+                      border: active
+                        ? "3px solid #FFFFFF"
+                        : "2px solid #E8E9E5",
+                      boxShadow: active
+                        ? `0 0 0 3px ${preset.color}`
+                        : "none",
+                      cursor: "pointer",
+                      color: "#FFFFFF",
+                      fontSize: "16px",
+                      fontWeight: 700,
                       display: "flex",
                       alignItems: "center",
-                      gap: "9px",
-                      padding: "10px",
-                      border: active
-                        ? "2px solid #718675"
-                        : "1px solid #E8E9E5",
-                      borderRadius: "11px",
-                      background: active ? "#F2F5F0" : "#FFFFFF",
-                      cursor: "pointer",
-                      color: "#30352F",
-                      textAlign: "left",
+                      justifyContent: "center",
+                      padding: 0,
                     }}
                   >
-                    <span
-                      style={{
-                        width: "22px",
-                        height: "22px",
-                        borderRadius: "50%",
-                        background: preset.color,
-                        flexShrink: 0,
-                      }}
-                    />
-
-                    <span style={{ fontSize: "12px", fontWeight: 600 }}>
-                      {t.presets[preset.name as keyof typeof t.presets]}
-                    </span>
+                    {active ? "✓" : ""}
                   </button>
                 );
               })}
@@ -4240,9 +4248,8 @@ export default function SettingsPage() {
             <div
               style={{
                 display: "grid",
-                gridTemplateColumns: "1fr auto",
-                gap: "12px",
-                alignItems: "end",
+                gridTemplateColumns: "1fr",
+                gap: "10px",
                 marginTop: "18px",
               }}
             >
@@ -4282,12 +4289,14 @@ export default function SettingsPage() {
                   setSaved(false);
                 }}
                 style={{
-                  width: "48px",
-                  height: "44px",
+                  width: "100%",
+                  height: "48px",
                   padding: "3px",
                   border: "1px solid #DADDD6",
-                  borderRadius: "10px",
-                  background: "#fff",
+                  borderRadius: "12px",
+                  background:
+                    "linear-gradient(90deg, #E86A6A, #E8B04B, #7FB069, #4B9E9E, #5B7DA3, #8B7DB8, #C48A9A)",
+                  cursor: "pointer",
                 }}
               />
             </div>
@@ -4408,7 +4417,7 @@ export default function SettingsPage() {
                 id="speech-rate"
                 type="range"
                 min="0.5"
-                max="2"
+                max="1.5"
                 step="0.25"
                 value={speechRate}
                 onChange={(event) => {
