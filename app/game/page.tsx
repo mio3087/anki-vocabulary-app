@@ -2,7 +2,8 @@
 
 import { useEffect, useState } from "react";
 import { useAppLanguage } from "@/app/component/AppLanguage";
-import { db } from "@/lib/firebase";
+import { onAuthStateChanged } from "firebase/auth";
+import { auth, db } from "@/lib/firebase";
 import { collection, getDocs } from "firebase/firestore";
 
 type Language = "ja" | "de" | "en" | "zh-CN" | "zh-TW" | "es";
@@ -462,9 +463,14 @@ export default function GamePage() {
   const [showStats, setShowStats] = useState(false);
 
   useEffect(() => {
-    async function loadAnkiDecks() {
+    let cancelled = false;
+    const unsubscribe = onAuthStateChanged(auth, (user) => {
+      if (!user) { setAnkiDecks([]); setLoadingCards(false); return; }
+      void loadAnkiDecks(user.uid);
+    });
+    async function loadAnkiDecks(uid: string) {
       try {
-        const snapshot = await getDocs(collection(db, "decks"));
+        const snapshot = await getDocs(collection(db, "users", uid, "decks"));
 
         const decks: AnkiDeck[] = snapshot.docs.map((item) => {
           const data = item.data();
@@ -476,15 +482,15 @@ export default function GamePage() {
           };
         });
 
-        setAnkiDecks(decks);
+        if (!cancelled) setAnkiDecks(decks);
       } catch (error) {
         console.error("Ankiカードの読み込みに失敗しました:", error);
       } finally {
-        setLoadingCards(false);
+        if (!cancelled) setLoadingCards(false);
       }
     }
 
-    loadAnkiDecks();
+    return () => { cancelled = true; unsubscribe(); };
   }, []);
 
   const selectedDeck = ankiDecks.find(
