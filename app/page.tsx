@@ -1,898 +1,1305 @@
 "use client";
 
-// Muse単語アプリ（個人用「単語暗記」）と同じ見た目・機能に書き換えた単語学習ホーム。
-// Firestoreデータは users/{uid}/decks・folders・studyRecords にユーザーごとに分離する。
-
-import { useEffect, useMemo, useRef, useState } from "react";
-import { onAuthStateChanged, type User } from "firebase/auth";
-import { useLanguage } from "@/app/component/AppLanguage";
+import { useEffect, useState } from "react";
+import { useAppLanguage } from "@/app/component/AppLanguage";
+import { onAuthStateChanged } from "firebase/auth";
 import { auth, db } from "@/lib/firebase";
-import {
-  L, createId, dateKey, deckStats, downloadAllDecksJson, downloadDeckCsv, downloadDeckJson,
-  fmtDuration, fmtEstimate, languageLabelJa, languageOptions, levelOf, parseCsv,
-  rateColor, recordTimestamp, saveFullBackup, shuffle, stripUndefined,
-  vocabStyles as styles, xpOf,
-  type Card, type Deck, type Folder, type Format, type Labels, type LearningStatus, type Mode,
-  type StudyRecord, type View,
-} from "@/app/component/vocabShared";
-import { collection, deleteDoc, doc, getDocs, setDoc } from "firebase/firestore";
+import { collection, getDocs } from "firebase/firestore";
 
+type Language = "ja" | "de" | "en" | "zh-CN" | "zh-TW" | "es";
 
-export default function Page() {
-  const { language } = useLanguage();
-  const t: Labels = (L as Record<string, Labels>)[language] ?? L.en;
+type Question = {
+  word: string;
+  meaning: string;
+  choices: string[];
+};
 
-  const [authUser, setAuthUser] = useState<User | null>(null);
-  const [authReady, setAuthReady] = useState(false);
-  const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState("");
-  const [decks, setDecks] = useState<Deck[]>([]);
-  const [folders, setFolders] = useState<Folder[]>([]);
-  const [records, setRecords] = useState<StudyRecord[]>([]);
-  const [view, setView] = useState<View>("home");
-  const [selectedLang, setSelectedLang] = useState("");
-  const [extraLangs, setExtraLangs] = useState<string[]>([]);
-  const [query, setQuery] = useState("");
-  const [reorderMode, setReorderMode] = useState(false);
-  const [currentDeckName, setCurrentDeckName] = useState("");
-  const [format, setFormat] = useState<Format>("choice");
-  const [message, setMessage] = useState("");
+type AnkiCard = {
+  id: string;
+  front: string;
+  pinyin?: string;
+  japanese: string;
+  example?: string;
+  exampleJapanese?: string;
+};
 
-  // new deck / rename
-  const [showNewDeck, setShowNewDeck] = useState(false);
-  const [newDeckName, setNewDeckName] = useState("");
-  const [newDeckLang, setNewDeckLang] = useState("en-US");
-  const [renameValue, setRenameValue] = useState<string | null>(null);
-  const [showNewFolder, setShowNewFolder] = useState(false);
-  const [newFolderName, setNewFolderName] = useState("");
-  const [newDeckFolderId, setNewDeckFolderId] = useState("");
-  const [showNewCard, setShowNewCard] = useState(false);
-  const [cardDeckName, setCardDeckName] = useState("");
-  const [cardFront, setCardFront] = useState("");
-  const [cardPron, setCardPron] = useState("");
-  const [cardMeaning, setCardMeaning] = useState("");
-  const [cardExample, setCardExample] = useState("");
-  const [cardExampleMeaning, setCardExampleMeaning] = useState("");
-  const [savingCard, setSavingCard] = useState(false);
-  const [deckPanel, setDeckPanel] = useState<"add" | "import" | null>(null);
-  const [importPreview, setImportPreview] = useState<{ cards: Card[]; fileName: string } | null>(null);
-  const [importConfirmed, setImportConfirmed] = useState(false);
-  const [importBusy, setImportBusy] = useState(false);
-  const [addLangValue, setAddLangValue] = useState("fr-FR");
+type AnkiDeck = {
+  name: string;
+  language: string;
+  cards: AnkiCard[];
+};
 
-  // study session
-  const [queue, setQueue] = useState<Card[]>([]);
-  const [index, setIndex] = useState(0);
-  const [choices, setChoices] = useState<string[]>([]);
-  const [feedback, setFeedback] = useState<{ selected: string; correct: boolean } | null>(null);
-  const [revealed, setRevealed] = useState(false);
-  const [sessionMode, setSessionMode] = useState<Mode>("round");
-  const [sessionBlock, setSessionBlock] = useState<number | null>(null);
-  const [correctCount, setCorrectCount] = useState(0);
-  const [incorrectCount, setIncorrectCount] = useState(0);
-  const [remainingSec, setRemainingSec] = useState(50);
-  const [result, setResult] = useState<{ answered: number; correct: number; incorrect: number; durationSec: number; xp: number } | null>(null);
-  const lockRef = useRef(false);
-  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const startRef = useRef(0);
-  const countsRef = useRef({ correct: 0, incorrect: 0 });
-  const deckDirtyRef = useRef<Deck | null>(null);
-  const saveQueueRef = useRef<Promise<void>>(Promise.resolve());
-  const finishedRef = useRef(false);
+type SaveData = {
+  level: number;
+  exp: number;
+  gold: number;
+  wins: number;
+  correct: number;
+  answered: number;
+  bestStreak: number;
+  achievements: string[];
+};
 
+const QUESTIONS: Record<string, Question[]> = {
+  韓国語: [
+    { word: "감사합니다", meaning: "ありがとうございます", choices: ["こんにちは", "ありがとうございます", "ごめんなさい", "さようなら"] },
+    { word: "안녕하세요", meaning: "こんにちは", choices: ["おやすみなさい", "ありがとう", "こんにちは", "また明日"] },
+    { word: "사랑", meaning: "愛", choices: ["愛", "学校", "友達", "家族"] },
+    { word: "친구", meaning: "友達", choices: ["先生", "友達", "学生", "会社"] },
+    { word: "물", meaning: "水", choices: ["火", "水", "空", "土"] },
+    { word: "학교", meaning: "学校", choices: ["病院", "駅", "学校", "図書館"] },
+    { word: "먹다", meaning: "食べる", choices: ["飲む", "走る", "食べる", "読む"] },
+    { word: "행복", meaning: "幸せ", choices: ["悲しみ", "幸せ", "怒り", "疲れ"] },
+    { word: "책", meaning: "本", choices: ["本", "鉛筆", "机", "窓"] },
+    { word: "오늘", meaning: "今日", choices: ["昨日", "明日", "今日", "毎日"] },
+  ],
+  中国語: [
+    { word: "你好", meaning: "こんにちは", choices: ["ありがとう", "こんにちは", "さようなら", "おやすみ"] },
+    { word: "谢谢", meaning: "ありがとう", choices: ["ごめんなさい", "ありがとう", "こんにちは", "どうぞ"] },
+    { word: "朋友", meaning: "友達", choices: ["先生", "家族", "友達", "学校"] },
+    { word: "学习", meaning: "勉強する", choices: ["遊ぶ", "勉強する", "食べる", "寝る"] },
+    { word: "水", meaning: "水", choices: ["火", "木", "水", "土"] },
+    { word: "学校", meaning: "学校", choices: ["学校", "病院", "駅", "会社"] },
+    { word: "喜欢", meaning: "好き", choices: ["嫌い", "好き", "難しい", "新しい"] },
+    { word: "今天", meaning: "今日", choices: ["昨日", "今日", "明日", "来週"] },
+    { word: "书", meaning: "本", choices: ["本", "机", "椅子", "窓"] },
+    { word: "幸福", meaning: "幸せ", choices: ["幸せ", "疲れ", "悲しみ", "怒り"] },
+  ],
+  ドイツ語: [
+    { word: "Hallo", meaning: "こんにちは", choices: ["ありがとう", "こんにちは", "さようなら", "おやすみ"] },
+    { word: "Danke", meaning: "ありがとう", choices: ["ごめんなさい", "ありがとう", "こんにちは", "どうぞ"] },
+    { word: "Freund", meaning: "友達", choices: ["先生", "友達", "家族", "学生"] },
+    { word: "Wasser", meaning: "水", choices: ["火", "水", "空", "土"] },
+    { word: "Schule", meaning: "学校", choices: ["駅", "病院", "学校", "会社"] },
+    { word: "Liebe", meaning: "愛", choices: ["愛", "仕事", "勉強", "旅行"] },
+    { word: "Buch", meaning: "本", choices: ["本", "机", "椅子", "窓"] },
+    { word: "glücklich", meaning: "幸せな", choices: ["悲しい", "幸せな", "怒った", "疲れた"] },
+    { word: "essen", meaning: "食べる", choices: ["飲む", "食べる", "読む", "書く"] },
+    { word: "heute", meaning: "今日", choices: ["昨日", "明日", "今日", "毎週"] },
+  ],
+  スペイン語: [
+    { word: "Hola", meaning: "こんにちは", choices: ["ありがとう", "こんにちは", "さようなら", "おやすみ"] },
+    { word: "Gracias", meaning: "ありがとう", choices: ["ごめんなさい", "ありがとう", "こんにちは", "どうぞ"] },
+    { word: "amigo", meaning: "友達", choices: ["先生", "友達", "家族", "学生"] },
+    { word: "agua", meaning: "水", choices: ["火", "水", "空", "土"] },
+    { word: "escuela", meaning: "学校", choices: ["駅", "病院", "学校", "会社"] },
+    { word: "amor", meaning: "愛", choices: ["愛", "仕事", "勉強", "旅行"] },
+    { word: "libro", meaning: "本", choices: ["本", "机", "椅子", "窓"] },
+    { word: "feliz", meaning: "幸せな", choices: ["悲しい", "幸せな", "怒った", "疲れた"] },
+    { word: "comer", meaning: "食べる", choices: ["飲む", "食べる", "読む", "書く"] },
+    { word: "hoy", meaning: "今日", choices: ["昨日", "明日", "今日", "毎週"] },
+  ],
+  イタリア語: [
+    { word: "Ciao", meaning: "こんにちは", choices: ["ありがとう", "こんにちは", "さようなら", "おやすみ"] },
+    { word: "Grazie", meaning: "ありがとう", choices: ["ごめんなさい", "ありがとう", "こんにちは", "どうぞ"] },
+    { word: "amico", meaning: "友達", choices: ["先生", "友達", "家族", "学生"] },
+    { word: "acqua", meaning: "水", choices: ["火", "水", "空", "土"] },
+    { word: "scuola", meaning: "学校", choices: ["駅", "病院", "学校", "会社"] },
+    { word: "amore", meaning: "愛", choices: ["愛", "仕事", "勉強", "旅行"] },
+    { word: "libro", meaning: "本", choices: ["本", "机", "椅子", "窓"] },
+    { word: "felice", meaning: "幸せな", choices: ["悲しい", "幸せな", "怒った", "疲れた"] },
+    { word: "mangiare", meaning: "食べる", choices: ["飲む", "食べる", "読む", "書く"] },
+    { word: "oggi", meaning: "今日", choices: ["昨日", "明日", "今日", "毎週"] },
+  ],
+};
 
-  useEffect(() => onAuthStateChanged(auth, (user) => { setAuthUser(user); setAuthReady(true); }), []);
+const INITIAL_SAVE: SaveData = {
+  level: 1,
+  exp: 0,
+  gold: 0,
+  wins: 0,
+  correct: 0,
+  answered: 0,
+  bestStreak: 0,
+  achievements: [],
+};
+
+const ACHIEVEMENTS = [
+  { id: "first", icon: "⚔️" },
+  { id: "streak5", icon: "🔥" },
+  { id: "level3", icon: "🌟" },
+  { id: "correct10", icon: "📚" },
+  { id: "wins5", icon: "🏆" },
+];
+
+const translations: Record<Language, any> = {
+  ja: {
+    preparing: "ゲームを準備中...",
+    loadingDecks: "Ankiデッキを読み込み中...",
+    noDeckCards: "このデッキにはゲームに使えるカードがありません。カードの表面と日本語の意味を確認してください。",
+    noQuestions: "出題できる問題がありません。",
+    prompt: "正解を選んで敵を攻撃しよう！",
+    retry: "再挑戦しよう！",
+    wrong: (answer: string) => `不正解！ 正解は「${answer}」。15ダメージを受けた！`,
+    correct: (damage: number, streak: number) =>
+      `正解！ ${damage}ダメージ！${streak >= 2 ? ` ${streak}連続コンボ！` : ""}`,
+    victory: "🎉 勝利！ 経験値とゴールドを獲得した！",
+    resetConfirm: "レベル・ゴールド・実績をすべてリセットしますか？",
+    newAdventure: "新しい冒険を始めよう！",
+    language: "🌍 学習する言語",
+    deck: "📚 暗記デッキをゲームにインポート",
+    loading: "デッキを読み込み中...",
+    sample: "サンプル問題で遊ぶ",
+    deckHelp: "デッキを選ぶと、そのカードの「表面」を問題、「日本語」を正解候補として出題します。デッキを選び直せば、いつでもサンプル問題に戻れます。",
+    yourAdventurer: "YOUR ADVENTURER",
+    adventurer: "冒険者",
+    wins: "勝利",
+    correctCount: "正解数",
+    accuracy: "正答率",
+    bestCombo: "最高コンボ",
+    quest: "QUEST",
+    enemy: "敵：スライム",
+    failed: "冒険失敗...",
+    slime: "スライム",
+    enemyHp: "ENEMY HP",
+    yourHp: "YOUR HP",
+    question: "問題",
+    askMeaning: "この単語の意味は？",
+    retryButton: "もう一度挑戦する",
+    nextEnemy: "次の敵へ →",
+    nextQuestion: "次の問題へ →",
+    achievements: "🏆 実績コレクション",
+    earned: "獲得済み",
+    notEarned: "未獲得",
+    stats: "📊 冒険の記録",
+    totalAnswered: "総回答数",
+    defeated: "倒した敵",
+    bestStreak: "最高連続正解",
+    currentLevel: "現在のレベル",
+    reset: "セーブデータをリセット",
+    saved: "進行状況はこのブラウザに保存されます。",
+    achievementNames: ["初勝利", "コンボマスター", "成長の証", "知識の探求者", "冒険者"],
+    achievementDescriptions: ["初めて敵を倒す", "5問連続で正解する", "レベル3に到達する", "10問正解する", "敵を5体倒す"],
+    languageNames: {
+      韓国語: "韓国語",
+      中国語: "中国語",
+      ドイツ語: "ドイツ語",
+      スペイン語: "スペイン語",
+      イタリア語: "イタリア語",
+    },
+    unsetLanguage: "言語未設定",
+  },
+  de: {
+    preparing: "Spiel wird vorbereitet...",
+    loadingDecks: "Anki-Decks werden geladen...",
+    noDeckCards: "Dieses Deck enthält keine verwendbaren Karten. Bitte überprüfe Vorderseite und japanische Bedeutung.",
+    noQuestions: "Keine Fragen verfügbar.",
+    prompt: "Wähle die richtige Antwort und greife den Gegner an!",
+    retry: "Versuche es erneut!",
+    wrong: (answer: string) => `Falsch! Die richtige Antwort ist „${answer}“. Du hast 15 Schaden erlitten!`,
+    correct: (damage: number, streak: number) => `Richtig! ${damage} Schaden!${streak >= 2 ? ` ${streak}er-Combo!` : ""}`,
+    victory: "🎉 Sieg! Du hast Erfahrung und Gold erhalten!",
+    resetConfirm: "Möchtest du Level, Gold und Erfolge wirklich zurücksetzen?",
+    newAdventure: "Ein neues Abenteuer beginnt!",
+    language: "🌍 Lernsprache",
+    deck: "📚 Anki-Deck ins Spiel importieren",
+    loading: "Decks werden geladen...",
+    sample: "Mit Beispielfragen spielen",
+    deckHelp: "Wähle ein Deck: Die Vorderseite wird zur Frage und die japanische Bedeutung zu den Antwortmöglichkeiten. Du kannst jederzeit zu den Beispielfragen zurückkehren.",
+    yourAdventurer: "DEIN ABENTEURER",
+    adventurer: "Abenteurer",
+    wins: "Siege",
+    correctCount: "Richtige Antworten",
+    accuracy: "Trefferquote",
+    bestCombo: "Beste Combo",
+    quest: "QUEST",
+    enemy: "Gegner: Schleim",
+    failed: "Abenteuer gescheitert...",
+    slime: "Schleim",
+    enemyHp: "GEGNER-HP",
+    yourHp: "DEINE HP",
+    question: "Frage",
+    askMeaning: "Was bedeutet dieses Wort?",
+    retryButton: "Erneut versuchen",
+    nextEnemy: "Nächster Gegner →",
+    nextQuestion: "Nächste Frage →",
+    achievements: "🏆 Erfolge",
+    earned: "Freigeschaltet",
+    notEarned: "Nicht freigeschaltet",
+    stats: "📊 Abenteuerstatistik",
+    totalAnswered: "Beantwortete Fragen",
+    defeated: "Besiegte Gegner",
+    bestStreak: "Längste richtige Serie",
+    currentLevel: "Aktuelles Level",
+    reset: "Spielstand zurücksetzen",
+    saved: "Dein Fortschritt wird in diesem Browser gespeichert.",
+    achievementNames: ["Erster Sieg", "Combo-Meister", "Wachstum", "Wissenssucher", "Abenteurer"],
+    achievementDescriptions: ["Besiege deinen ersten Gegner", "Beantworte 5 Fragen in Folge richtig", "Erreiche Level 3", "Beantworte 10 Fragen richtig", "Besiege 5 Gegner"],
+    languageNames: { 韓国語: "Koreanisch", 中国語: "Chinesisch", ドイツ語: "Deutsch", スペイン語: "Spanisch", イタリア語: "Italienisch" },
+    unsetLanguage: "Keine Sprache festgelegt",
+  },
+  en: {
+    preparing: "Preparing the game...",
+    loadingDecks: "Loading Anki decks...",
+    noDeckCards: "This deck has no cards available for the game. Check the front and Japanese meaning fields.",
+    noQuestions: "There are no questions available.",
+    prompt: "Choose the correct answer and attack the enemy!",
+    retry: "Let's try again!",
+    wrong: (answer: string) => `Incorrect! The correct answer is "${answer}". You took 15 damage!`,
+    correct: (damage: number, streak: number) => `Correct! ${damage} damage!${streak >= 2 ? ` ${streak}-hit combo!` : ""}`,
+    victory: "🎉 Victory! You earned EXP and gold!",
+    resetConfirm: "Reset your level, gold, and achievements?",
+    newAdventure: "Start a new adventure!",
+    language: "🌍 Learning language",
+    deck: "📚 Import an Anki deck into the game",
+    loading: "Loading decks...",
+    sample: "Play with sample questions",
+    deckHelp: "When you select a deck, its front side becomes the question and its Japanese meaning becomes an answer choice. Select the sample option anytime to return to sample questions.",
+    yourAdventurer: "YOUR ADVENTURER",
+    adventurer: "Adventurer",
+    wins: "Wins",
+    correctCount: "Correct answers",
+    accuracy: "Accuracy",
+    bestCombo: "Best combo",
+    quest: "QUEST",
+    enemy: "Enemy: Slime",
+    failed: "Adventure failed...",
+    slime: "Slime",
+    enemyHp: "ENEMY HP",
+    yourHp: "YOUR HP",
+    question: "Question",
+    askMeaning: "What does this word mean?",
+    retryButton: "Try again",
+    nextEnemy: "Next enemy →",
+    nextQuestion: "Next question →",
+    achievements: "🏆 Achievements",
+    earned: "Unlocked",
+    notEarned: "Locked",
+    stats: "📊 Adventure stats",
+    totalAnswered: "Total answered",
+    defeated: "Enemies defeated",
+    bestStreak: "Best correct streak",
+    currentLevel: "Current level",
+    reset: "Reset save data",
+    saved: "Your progress is saved in this browser.",
+    achievementNames: ["First Victory", "Combo Master", "Growing Stronger", "Knowledge Seeker", "Adventurer"],
+    achievementDescriptions: ["Defeat your first enemy", "Answer 5 questions correctly in a row", "Reach level 3", "Answer 10 questions correctly", "Defeat 5 enemies"],
+    languageNames: { 韓国語: "Korean", 中国語: "Chinese", ドイツ語: "German", スペイン語: "Spanish", イタリア語: "Italian" },
+    unsetLanguage: "Language not set",
+  },
+  "zh-CN": {
+    preparing: "正在准备游戏……",
+    loadingDecks: "正在加载 Anki 卡组……",
+    noDeckCards: "这个卡组没有可用于游戏的卡片。请确认卡片正面和日语释义。",
+    noQuestions: "没有可用的问题。",
+    prompt: "选择正确答案，攻击敌人吧！",
+    retry: "再挑战一次吧！",
+    wrong: (answer: string) => `回答错误！正确答案是“${answer}”。你受到了15点伤害！`,
+    correct: (damage: number, streak: number) => `回答正确！造成${damage}点伤害！${streak >= 2 ? `连续答对${streak}题！` : ""}`,
+    victory: "🎉 胜利！获得了经验值和金币！",
+    resetConfirm: "确定要重置等级、金币和成就吗？",
+    newAdventure: "开始新的冒险吧！",
+    language: "🌍 学习语言",
+    deck: "📚 将 Anki 卡组导入游戏",
+    loading: "正在加载卡组……",
+    sample: "使用示例题目进行游戏",
+    deckHelp: "选择卡组后，卡片正面将作为题目，日语释义将作为正确答案选项。随时可以重新选择示例题目。",
+    yourAdventurer: "你的冒险者",
+    adventurer: "冒险者",
+    wins: "胜利",
+    correctCount: "答对数量",
+    accuracy: "正确率",
+    bestCombo: "最高连击",
+    quest: "任务",
+    enemy: "敌人：史莱姆",
+    failed: "冒险失败……",
+    slime: "史莱姆",
+    enemyHp: "敌人 HP",
+    yourHp: "你的 HP",
+    question: "题目",
+    askMeaning: "这个单词是什么意思？",
+    retryButton: "再次挑战",
+    nextEnemy: "前往下一个敌人 →",
+    nextQuestion: "下一题 →",
+    achievements: "🏆 成就收藏",
+    earned: "已获得",
+    notEarned: "未获得",
+    stats: "📊 冒险记录",
+    totalAnswered: "回答总数",
+    defeated: "击败的敌人",
+    bestStreak: "最高连续答对",
+    currentLevel: "当前等级",
+    reset: "重置存档",
+    saved: "游戏进度保存在此浏览器中。",
+    achievementNames: ["初次胜利", "连击大师", "成长的证明", "知识探索者", "冒险家"],
+    achievementDescriptions: ["首次击败敌人", "连续答对5题", "达到等级3", "答对10题", "击败5个敌人"],
+    languageNames: { 韓国語: "韩语", 中国語: "中文", ドイツ語: "德语", スペイン語: "西班牙语", イタリア語: "意大利语" },
+    unsetLanguage: "未设置语言",
+  },
+  "zh-TW": {
+    preparing: "正在準備遊戲……",
+    loadingDecks: "正在載入 Anki 牌組……",
+    noDeckCards: "這個牌組沒有可用於遊戲的卡片。請確認卡片正面和日文釋義。",
+    noQuestions: "沒有可用的題目。",
+    prompt: "選擇正確答案，攻擊敵人吧！",
+    retry: "再挑戰一次吧！",
+    wrong: (answer: string) => `回答錯誤！正確答案是「${answer}」。你受到了15點傷害！`,
+    correct: (damage: number, streak: number) => `回答正確！造成${damage}點傷害！${streak >= 2 ? `連續答對${streak}題！` : ""}`,
+    victory: "🎉 勝利！獲得了經驗值和金幣！",
+    resetConfirm: "確定要重設等級、金幣和成就嗎？",
+    newAdventure: "開始新的冒險吧！",
+    language: "🌍 學習語言",
+    deck: "📚 將 Anki 牌組匯入遊戲",
+    loading: "正在載入牌組……",
+    sample: "使用範例題目進行遊戲",
+    deckHelp: "選擇牌組後，卡片正面將作為題目，日文釋義將作為正確答案選項。隨時可以重新選擇範例題目。",
+    yourAdventurer: "你的冒險者",
+    adventurer: "冒險者",
+    wins: "勝利",
+    correctCount: "答對數量",
+    accuracy: "正確率",
+    bestCombo: "最高連擊",
+    quest: "任務",
+    enemy: "敵人：史萊姆",
+    failed: "冒險失敗……",
+    slime: "史萊姆",
+    enemyHp: "敵人 HP",
+    yourHp: "你的 HP",
+    question: "題目",
+    askMeaning: "這個單字是什麼意思？",
+    retryButton: "再次挑戰",
+    nextEnemy: "前往下一個敵人 →",
+    nextQuestion: "下一題 →",
+    achievements: "🏆 成就收藏",
+    earned: "已獲得",
+    notEarned: "未獲得",
+    stats: "📊 冒險紀錄",
+    totalAnswered: "回答總數",
+    defeated: "擊敗的敵人",
+    bestStreak: "最高連續答對",
+    currentLevel: "目前等級",
+    reset: "重設存檔",
+    saved: "遊戲進度保存在此瀏覽器中。",
+    achievementNames: ["初次勝利", "連擊大師", "成長的證明", "知識探索者", "冒險家"],
+    achievementDescriptions: ["首次擊敗敵人", "連續答對5題", "達到等級3", "答對10題", "擊敗5個敵人"],
+    languageNames: { 韓国語: "韓語", 中国語: "中文", ドイツ語: "德語", スペイン語: "西班牙語", イタリア語: "義大利語" },
+    unsetLanguage: "未設定語言",
+  },
+  es: {
+    preparing: "Preparando el juego...",
+    loadingDecks: "Cargando mazos de Anki...",
+    noDeckCards: "Este mazo no contiene tarjetas que se puedan usar en el juego. Comprueba el anverso y el significado en japonés.",
+    noQuestions: "No hay preguntas disponibles.",
+    prompt: "¡Elige la respuesta correcta y ataca al enemigo!",
+    retry: "¡Inténtalo de nuevo!",
+    wrong: (answer: string) => `¡Incorrecto! La respuesta correcta es «${answer}». ¡Has recibido 15 puntos de daño!`,
+    correct: (damage: number, streak: number) => `¡Correcto! ¡${damage} puntos de daño!${streak >= 2 ? ` ¡Combo de ${streak} aciertos!` : ""}`,
+    victory: "🎉 ¡Victoria! ¡Has conseguido experiencia y oro!",
+    resetConfirm: "¿Quieres reiniciar el nivel, el oro y los logros?",
+    newAdventure: "¡Comienza una nueva aventura!",
+    language: "🌍 Idioma de aprendizaje",
+    deck: "📚 Importar un mazo de Anki al juego",
+    loading: "Cargando mazos...",
+    sample: "Jugar con preguntas de ejemplo",
+    deckHelp: "Al seleccionar un mazo, el anverso de la tarjeta será la pregunta y su significado en japonés será una de las respuestas. Puedes volver a las preguntas de ejemplo cuando quieras.",
+    yourAdventurer: "TU AVENTURERO",
+    adventurer: "Aventurero",
+    wins: "Victorias",
+    correctCount: "Respuestas correctas",
+    accuracy: "Precisión",
+    bestCombo: "Mejor combo",
+    quest: "MISIÓN",
+    enemy: "Enemigo: Slime",
+    failed: "Aventura fallida...",
+    slime: "Slime",
+    enemyHp: "HP DEL ENEMIGO",
+    yourHp: "TUS HP",
+    question: "Pregunta",
+    askMeaning: "¿Qué significa esta palabra?",
+    retryButton: "Volver a intentarlo",
+    nextEnemy: "Siguiente enemigo →",
+    nextQuestion: "Siguiente pregunta →",
+    achievements: "🏆 Colección de logros",
+    earned: "Conseguido",
+    notEarned: "Sin conseguir",
+    stats: "📊 Registro de aventuras",
+    totalAnswered: "Respuestas totales",
+    defeated: "Enemigos derrotados",
+    bestStreak: "Mayor racha de aciertos",
+    currentLevel: "Nivel actual",
+    reset: "Reiniciar datos guardados",
+    saved: "Tu progreso se guarda en este navegador.",
+    achievementNames: ["Primera victoria", "Maestro del combo", "Prueba de crecimiento", "Buscador de conocimiento", "Aventurero"],
+    achievementDescriptions: ["Derrota a tu primer enemigo", "Responde correctamente 5 preguntas seguidas", "Alcanza el nivel 3", "Responde correctamente 10 preguntas", "Derrota a 5 enemigos"],
+    languageNames: { 韓国語: "Coreano", 中国語: "Chino", ドイツ語: "Alemán", スペイン語: "Español", イタリア語: "Italiano" },
+    unsetLanguage: "Idioma no establecido",
+  },
+};
+
+const cardStyle = {
+  background: "rgba(255,255,255,0.07)",
+  border: "1px solid rgba(255,255,255,0.12)",
+  borderRadius: 18,
+  padding: 18,
+};
+
+export default function GamePage() {
+  const { language: appLanguage } = useAppLanguage();
+
+  const currentLanguage: Language =
+    appLanguage in translations ? (appLanguage as Language) : "ja";
+
+  const t = translations[currentLanguage];
+
+  const [language, setLanguage] = useState("ドイツ語");
+  const [selectedDeckName, setSelectedDeckName] = useState("");
+  const [ankiDecks, setAnkiDecks] = useState<AnkiDeck[]>([]);
+  const [loadingCards, setLoadingCards] = useState(true);
+
+  const [save, setSave] = useState<SaveData>(INITIAL_SAVE);
+  const [ready, setReady] = useState(false);
+  const [questionIndex, setQuestionIndex] = useState(0);
+  const [enemyHp, setEnemyHp] = useState(30);
+  const [playerHp, setPlayerHp] = useState(100);
+  const [streak, setStreak] = useState(0);
+  const [choice, setChoice] = useState<string | null>(null);
+  const [message, setMessage] = useState(t.prompt);
+  const [answered, setAnswered] = useState(false);
+  const [gameOver, setGameOver] = useState(false);
+  const [victory, setVictory] = useState(false);
+  const [enemyNumber, setEnemyNumber] = useState(1);
+  const [questionOrder, setQuestionOrder] = useState<number[]>([]);
+  const [showAchievements, setShowAchievements] = useState(false);
+  const [showStats, setShowStats] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    const unsubscribe = onAuthStateChanged(auth, (user) => {
+      if (!user) { setAnkiDecks([]); setLoadingCards(false); return; }
+      void loadAnkiDecks(user.uid);
+    });
+    async function loadAnkiDecks(uid: string) {
+      try {
+        const snapshot = await getDocs(collection(db, "users", uid, "decks"));
+
+        const decks: AnkiDeck[] = snapshot.docs.map((item) => {
+          const data = item.data();
+
+          return {
+            name: data.name || item.id,
+            language: data.language || "",
+            cards: Array.isArray(data.cards) ? data.cards : [],
+          };
+        });
+
+        if (!cancelled) setAnkiDecks(decks);
+      } catch (error) {
+        console.error("Ankiカードの読み込みに失敗しました:", error);
+      } finally {
+        if (!cancelled) setLoadingCards(false);
+      }
+    }
+
+    return () => { cancelled = true; unsubscribe(); };
+  }, []);
+
+  const selectedDeck = ankiDecks.find(
+    (deck) => deck.name === selectedDeckName
+  );
+
+  const questions: Question[] = selectedDeck
+    ? selectedDeck.cards
+        .filter(
+          (card) =>
+            typeof card.front === "string" &&
+            card.front.trim() &&
+            typeof card.japanese === "string" &&
+            card.japanese.trim()
+        )
+        .map((card) => {
+          const meaning = card.japanese.trim();
+          const otherMeanings = Array.from(
+            new Set(
+              selectedDeck.cards
+                .map((item) => item.japanese?.trim())
+                .filter(
+                  (item): item is string =>
+                    Boolean(item) && item !== meaning
+                )
+            )
+          );
+
+          return {
+            word: card.front.trim(),
+            meaning,
+            choices: [meaning, ...otherMeanings.slice(0, 3)],
+          };
+        })
+    : QUESTIONS[language] ?? QUESTIONS["ドイツ語"];
+
+  const question = questions[questionOrder[questionIndex] ?? 0];
+  const expNeeded = save.level * 100;
+  const accuracy = save.answered
+    ? Math.round((save.correct / save.answered) * 100)
+    : 0;
+
   useEffect(() => {
     try {
-      const saved = JSON.parse(localStorage.getItem("anki-extra-languages") || "[]") as string[];
-      if (Array.isArray(saved)) setExtraLangs(saved.filter((c) => typeof c === "string"));
-    } catch {}
-    document.documentElement.style.setProperty("--anki-theme-color", "#718675");
+      const stored = localStorage.getItem("language-quest-save-v1");
+      if (stored) {
+        const parsed = JSON.parse(stored) as SaveData;
+        setSave({ ...INITIAL_SAVE, ...parsed });
+      }
+    } catch {
+      // 保存データが読めない場合は初期状態で開始
+    }
+    setReady(true);
   }, []);
 
   useEffect(() => {
-    if (!authReady) return;
-    if (!authUser) { setLoading(false); setDecks([]); setRecords([]); return; }
-    let cancelled = false;
-    (async () => {
-      setLoading(true); setLoadError("");
-      try {
-        const folderSnap = await getDocs(collection(db, "users", authUser.uid, "folders"));
-        const loadedFolders: Folder[] = folderSnap.docs.map((item, i) => ({
-          id: item.id, name: item.data().name || item.id, order: item.data().order ?? i,
-        }));
-        const deckSnap = await getDocs(collection(db, "users", authUser.uid, "decks"));
-        const loadedDecks: Deck[] = deckSnap.docs.map((item, i) => {
-          const data = item.data();
-          return {
-            name: data.name || item.id,
-            language: data.language || "zh-CN",
-            cards: Array.isArray(data.cards) ? data.cards.map((card: Partial<Card>) => ({
-              id: card.id || createId(),
-              front: card.front || "", pinyin: card.pinyin || "",
-              japanese: card.japanese || "", example: card.example || "",
-              exampleJapanese: card.exampleJapanese || "",
-              reviewCount: Number(card.reviewCount || 0),
-              correctCount: Number(card.correctCount || 0),
-              incorrectCount: Number(card.incorrectCount || 0),
-              normalIncorrectCount: card.normalIncorrectCount === undefined ? undefined : Number(card.normalIncorrectCount || 0),
-              quickIncorrectCount: card.quickIncorrectCount === undefined ? undefined : Number(card.quickIncorrectCount || 0),
-              correctStreak: Number(card.correctStreak || 0),
-              lastReviewedAt: Number(card.lastReviewedAt || 0),
-              ...(card.lastResult === "correct" || card.lastResult === "incorrect" ? { lastResult: card.lastResult } : {}),
-              ...(card.learningStatus ? { learningStatus: card.learningStatus } : {}),
-              nextReviewAt: card.nextReviewAt ?? null,
-            })) : [],
-            folderId: data.folderId ?? null,
-            coverImageUrl: data.coverImageUrl || "",
-            order: data.order ?? i,
-          };
-        });
-        loadedDecks.sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
-        const recordSnap = await getDocs(collection(db, "users", authUser.uid, "studyRecords"));
-        const loadedRecords: StudyRecord[] = recordSnap.docs.map((item) => {
-          const data = item.data();
-          return {
-            id: item.id, date: data.date || "", time: data.time || "",
-            startedAt: Number(data.startedAt || 0), deckName: data.deckName || "",
-            answered: Number(data.answered || 0), correct: Number(data.correct || 0),
-            incorrect: Number(data.incorrect || 0), duration: Number(data.duration || 0),
-            ...(data.analyticsMode === "normal" || data.analyticsMode === "quick" ? { analyticsMode: data.analyticsMode } : {}),
-            ...(data.analyticsScope === "all" || data.analyticsScope === "mistakes" || data.analyticsScope === "other" ? { analyticsScope: data.analyticsScope } : {}),
-            ...(typeof data.activeAnswerSeconds === "number" ? { activeAnswerSeconds: data.activeAnswerSeconds } : {}),
-          };
-        });
-        loadedRecords.sort((a, b) => recordTimestamp(b) - recordTimestamp(a));
-        if (cancelled) return;
-        setFolders(loadedFolders);
-        setDecks(loadedDecks);
-        setRecords(loadedRecords);
-        if (loadedDecks.length > 0) setSelectedLang((prev) => prev || loadedDecks[0].language);
-      } catch (error) {
-        console.error("Firestore読み込みエラー:", error);
-        if (!cancelled) setLoadError(error instanceof Error ? error.message : String(error));
-      } finally {
-        if (!cancelled) setLoading(false);
-      }
-    })();
-    return () => { cancelled = true; };
-  }, [authReady, authUser]);
-
-  const persistDeck = async (deck: Deck) => {
-    const uid = auth.currentUser?.uid;
-    if (!uid) throw new Error(t.loginNeeded);
-    await setDoc(doc(db, "users", uid, "decks", deck.name), stripUndefined(deck) as Deck);
-  };
-  const queueDeckSave = (deck: Deck) => {
-    deckDirtyRef.current = deck;
-    saveQueueRef.current = saveQueueRef.current.then(async () => {
-      const target = deckDirtyRef.current;
-      if (!target) return;
-      deckDirtyRef.current = null;
-      try { await persistDeck(target); } catch (e) { console.error("デッキ保存エラー:", e); }
-    });
-  };
-
-  const currentDeck = decks.find((d) => d.name === currentDeckName) ?? null;
-  const totalWords = decks.reduce((n, d) => n + d.cards.length, 0);
-
-  const langGroups = useMemo(() => {
-    const map = new Map<string, Deck[]>();
-    for (const d of decks) {
-      if (!map.has(d.language)) map.set(d.language, []);
-      map.get(d.language)!.push(d);
+    if (ready) {
+      localStorage.setItem("language-quest-save-v1", JSON.stringify(save));
     }
-    for (const code of extraLangs) if (!map.has(code)) map.set(code, []);
-    return [...map.entries()].map(([code, list]) => ({
-      code, decks: list, words: list.reduce((n, d) => n + d.cards.length, 0),
-    }));
-  }, [decks, extraLangs]);
-  const activeLang = selectedLang || langGroups[0]?.code || "";
-  const visibleDecks = (langGroups.find((g) => g.code === activeLang)?.decks ?? [])
-    .filter((d) => !query.trim() || d.name.toLowerCase().includes(query.trim().toLowerCase()));
-
-  const totalXp = records.reduce((n, r) => n + xpOf(r.correct, r.incorrect), 0);
-
-  const langName = (code: string) => {
-    if (language === "ja") return languageLabelJa(code);
-    try {
-      const base = code.split("-")[0];
-      return new Intl.DisplayNames([language], { type: "language" }).of(base) ?? languageLabelJa(code);
-    } catch { return languageLabelJa(code); }
-  };
-
-  // ---- speech ----
-  const speak = (text: string, langCode: string) => {
-    if (typeof window === "undefined" || !("speechSynthesis" in window) || !text) return;
-    window.speechSynthesis.cancel();
-    const utterance = new SpeechSynthesisUtterance(text);
-    let rate = 0.8;
-    try {
-      const stored = Number(localStorage.getItem("anki-speech-rate") ?? "0.8");
-      // 旧上限2.0で保存された値は新しい上限1.5に丸める
-      if (Number.isFinite(stored) && stored >= 0.5) rate = Math.min(stored, 1.5);
-    } catch {}
-    utterance.lang = langCode || "en-US";
-    utterance.rate = rate;
-    window.speechSynthesis.speak(utterance);
-  };
-  const autoRead = () => {
-    try { return localStorage.getItem("anki-auto-read") !== "false"; } catch { return true; }
-  };
-
-  // ---- study engine ----
-  const currentCard = queue[index] ?? null;
-
-  const makeChoices = (deck: Deck, card: Card) => {
-    const pool = [...new Set(deck.cards.map((c) => c.japanese).filter((m) => m && m !== card.japanese))];
-    return shuffle([card.japanese, ...shuffle(pool).slice(0, 3)]);
-  };
-
-  const startStudy = (deck: Deck, mode: Mode, block: number | null) => {
-    let cards: Card[];
-    if (block !== null) {
-      cards = deck.cards.slice(block * 100, block * 100 + 100);
-    } else if (mode === "weak") {
-      cards = deck.cards.filter((c) =>
-        c.lastResult === "incorrect" || c.learningStatus === "weak" ||
-        (c.incorrectCount || 0) > (c.correctCount || 0));
-      if (cards.length === 0) { setMessage(t.noWeak); return; }
-      cards = shuffle(cards);
-    } else if (mode === "round") {
-      cards = [...deck.cards];
-    } else {
-      cards = shuffle(deck.cards);
-    }
-    if (cards.length === 0) { setMessage(t.noDecks); return; }
-    setMessage("");
-    setCurrentDeckName(deck.name);
-    setSessionMode(mode);
-    setSessionBlock(block);
-    setQueue(cards);
-    setIndex(0);
-    setChoices(makeChoices(deck, cards[0]));
-    setFeedback(null);
-    setRevealed(false);
-    setCorrectCount(0);
-    setIncorrectCount(0);
-    countsRef.current = { correct: 0, incorrect: 0 };
-    setRemainingSec(50);
-    finishedRef.current = false;
-    lockRef.current = false;
-    startRef.current = Date.now();
-    setView("study");
-    if (autoRead()) speak(cards[0].front, deck.language);
-  };
-
-  const finishStudy = () => {
-    if (finishedRef.current) return;
-    finishedRef.current = true;
-    if (timerRef.current) clearTimeout(timerRef.current);
-    const { correct, incorrect } = countsRef.current;
-    const answered = correct + incorrect;
-    const durationSec = Math.max(1, Math.round((Date.now() - startRef.current) / 1000));
-    setResult({ answered, correct, incorrect, durationSec, xp: xpOf(correct, incorrect) });
-    setView("result");
-    if (answered > 0 && currentDeck) {
-      const now = new Date();
-      const record: StudyRecord = {
-        id: createId(), date: dateKey(now),
-        time: `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`,
-        startedAt: startRef.current, deckName: currentDeck.name,
-        answered, correct, incorrect, duration: durationSec,
-        analyticsMode: sessionMode === "50" ? "quick" : "normal",
-        analyticsScope: sessionMode === "weak" ? "mistakes" : "all",
-      };
-      setRecords((prev) => [record, ...prev]);
-      const uid = auth.currentUser?.uid;
-      if (uid) {
-        void setDoc(doc(db, "users", uid, "studyRecords", record.id), stripUndefined(record) as StudyRecord)
-          .catch((e) => console.error("学習記録保存エラー:", e));
-      }
-    }
-    if (deckDirtyRef.current) queueDeckSave(deckDirtyRef.current);
-  };
-  const finishRef = useRef(finishStudy);
-  finishRef.current = finishStudy;
+  }, [save, ready]);
 
   useEffect(() => {
-    if (view !== "study" || sessionMode !== "50") return;
-    const id = setInterval(() => {
-      setRemainingSec((prev) => {
-        if (prev <= 1) { clearInterval(id); finishRef.current(); return 0; }
-        return prev - 1;
-      });
-    }, 1000);
-    return () => clearInterval(id);
-  }, [view, sessionMode]);
+    setQuestionOrder(
+      Array.from({ length: questions.length }, (_, i) => i).sort(
+        () => Math.random() - 0.5
+      )
+    );
+    setQuestionIndex(0);
+    setEnemyHp(30);
+    setPlayerHp(100);
+    setStreak(0);
+    setChoice(null);
+    setAnswered(false);
+    setGameOver(false);
+    setVictory(false);
+    setMessage(t.prompt);
+  }, [language, selectedDeckName, questions.length]);
 
-  const advance = () => {
-    if (timerRef.current) clearTimeout(timerRef.current);
-    setFeedback(null);
-    setRevealed(false);
-    lockRef.current = false;
-    const next = index + 1;
-    if (next >= queue.length) {
-      if (sessionMode === "unlimited" || sessionMode === "50") {
-        const reshuffled = shuffle(queue);
-        setQueue(reshuffled);
-        setIndex(0);
-        if (currentDeck) setChoices(makeChoices(currentDeck, reshuffled[0]));
-        if (autoRead() && currentDeck) speak(reshuffled[0].front, currentDeck.language);
-      } else {
-        finishStudy();
-      }
+  useEffect(() => {
+    if (!answered && !gameOver && !victory) {
+      setMessage(t.prompt);
+    }
+  }, [currentLanguage]);
+
+  function unlock(ids: string[]) {
+    setSave((old) => ({
+      ...old,
+      achievements: Array.from(new Set([...old.achievements, ...ids])),
+    }));
+  }
+
+  function answerQuestion(selected: string) {
+    if (answered || gameOver || victory || !question) return;
+
+    setChoice(selected);
+    setAnswered(true);
+
+    const isCorrect = selected === question.meaning;
+    const nextStreak = isCorrect ? streak + 1 : 0;
+    setStreak(nextStreak);
+
+    if (!isCorrect) {
+      setPlayerHp((hp) => Math.max(0, hp - 15));
+      setMessage(t.wrong(question.meaning));
+      setSave((old) => ({
+        ...old,
+        answered: old.answered + 1,
+        bestStreak: Math.max(old.bestStreak, streak),
+      }));
+      if (playerHp <= 15) setGameOver(true);
       return;
     }
-    setIndex(next);
-    if (currentDeck) setChoices(makeChoices(currentDeck, queue[next]));
-    if (autoRead() && currentDeck) speak(queue[next].front, currentDeck.language);
-  };
 
-  const answer = (correct: boolean, selected: string) => {
-    if (lockRef.current || !currentCard || !currentDeck) return;
-    lockRef.current = true;
-    if (correct) { countsRef.current.correct++; setCorrectCount(countsRef.current.correct); }
-    else { countsRef.current.incorrect++; setIncorrectCount(countsRef.current.incorrect); }
-    setFeedback({ selected, correct });
-    setRevealed(true);
-    const now = Date.now();
-    const updatedCard: Card = {
-      ...currentCard,
-      reviewCount: (currentCard.reviewCount || 0) + 1,
-      correctCount: (currentCard.correctCount || 0) + (correct ? 1 : 0),
-      incorrectCount: (currentCard.incorrectCount || 0) + (correct ? 0 : 1),
-      correctStreak: correct ? (currentCard.correctStreak || 0) + 1 : 0,
-      lastReviewedAt: now,
-      lastResult: correct ? "correct" : "incorrect",
-      learningStatus: correct
-        ? ((currentCard.correctStreak || 0) + 1 >= 3 ? "perfect" : "learned")
-        : "weak",
-      nextReviewAt: now + (correct ? 5 : 1) * 24 * 60 * 60 * 1000,
-    };
-    const updatedDeck: Deck = {
-      ...currentDeck,
-      cards: currentDeck.cards.map((c) => (c.id === updatedCard.id ? updatedCard : c)),
-    };
-    setDecks((prev) => prev.map((d) => (d.name === updatedDeck.name ? updatedDeck : d)));
-    setQueue((prev) => prev.map((c, i) => (i === index ? updatedCard : c)));
-    queueDeckSave(updatedDeck);
-    if (autoRead()) speak(currentCard.example || currentCard.front, currentDeck.language);
-    timerRef.current = setTimeout(advance, correct ? 1000 : 2500);
-  };
+    const damage =
+      10 + save.level * 2 + Math.min(nextStreak, 5) * 2;
+    const remaining = Math.max(0, enemyHp - damage);
+    setEnemyHp(remaining);
+    setMessage(t.correct(damage, nextStreak));
 
-  // ---- deck CRUD ----
-  const createDeck = async () => {
-    const name = newDeckName.trim().replace(/\//g, "／");
-    if (!name) return;
-    if (decks.some((d) => d.name === name)) { setMessage(`「${name}」`); return; }
-    const deck: Deck = { name, language: newDeckLang, cards: [], folderId: newDeckFolderId || null, coverImageUrl: "", order: decks.length };
-    try {
-      await persistDeck(deck);
-      setDecks((prev) => [...prev, deck]);
-      setSelectedLang(newDeckLang);
-      setNewDeckName("");
-      setShowNewDeck(false);
-      setMessage("");
-    } catch (e) { setMessage(e instanceof Error ? e.message : String(e)); }
-  };
+    const nextCorrect = save.correct + 1;
+    const nextAnswered = save.answered + 1;
+    const defeated = remaining <= 0;
 
-  const createFolder = async () => {
-    const name = newFolderName.trim().replace(/\//g, "／");
-    if (!name) return;
-    if (folders.some((f) => f.name === name)) { setMessage(`「${name}」`); return; }
-    const folder: Folder = { id: createId(), name, order: folders.length };
-    try {
-      const uid = auth.currentUser?.uid;
-      if (!uid) throw new Error(t.loginNeeded);
-      await setDoc(doc(db, "users", uid, "folders", folder.id), stripUndefined(folder) as Folder);
-      setFolders((prev) => [...prev, folder]);
-      setNewFolderName("");
-      setShowNewFolder(false);
-      setMessage("");
-    } catch (e) { setMessage(e instanceof Error ? e.message : String(e)); }
-  };
+    let nextLevel = save.level;
+    let nextExp = save.exp + 15;
+    let nextGold = save.gold;
+    let nextWins = save.wins;
+    const newAchievements: string[] = [];
 
-  const addCard = async () => {
-    const deck = decks.find((d) => d.name === cardDeckName) ?? decks[0];
-    const front = cardFront.trim();
-    if (!deck || !front || savingCard) return;
-    const card: Card = {
-      id: createId(), front, pinyin: cardPron.trim(), japanese: cardMeaning.trim(),
-      example: cardExample.trim(), exampleJapanese: cardExampleMeaning.trim(),
-      reviewCount: 0, correctCount: 0, incorrectCount: 0, correctStreak: 0,
-      lastReviewedAt: 0, learningStatus: "unlearned", nextReviewAt: null,
-    };
-    const updated: Deck = { ...deck, cards: [...deck.cards, card] };
-    setSavingCard(true);
-    try {
-      await persistDeck(updated);
-      setDecks((prev) => prev.map((d) => (d.name === updated.name ? updated : d)));
-      setCardFront(""); setCardPron(""); setCardMeaning("");
-      setCardExample(""); setCardExampleMeaning("");
-      setMessage(`✓ ${front}`);
-    } catch (e) { setMessage(e instanceof Error ? e.message : String(e)); }
-    finally { setSavingCard(false); }
-  };
-
-
-  // ---- デッキ画面: CSV / JSONインポート（このデッキへ追加） ----
-  const blankCard = (front: string, pinyin: string, japanese: string, example: string, exampleJapanese: string): Card => ({
-    id: createId(), front, pinyin, japanese, example, exampleJapanese,
-    reviewCount: 0, correctCount: 0, incorrectCount: 0, correctStreak: 0,
-    lastReviewedAt: 0, learningStatus: "unlearned" as LearningStatus, nextReviewAt: null,
-  });
-
-  const handleDeckImportFile = async (file: File) => {
-    setImportPreview(null); setImportConfirmed(false);
-    try {
-      const text = await file.text();
-      let cards: Card[] = [];
-      if (/\.json$/i.test(file.name) || /^\s*[[{]/.test(text)) {
-        const parsed = JSON.parse(text) as Record<string, unknown>;
-        const rawDecks: Record<string, unknown>[] = Array.isArray(parsed.decks)
-          ? (parsed.decks as Record<string, unknown>[])
-          : [((parsed.deck as Record<string, unknown>) ?? parsed)];
-        for (const d of rawDecks) {
-          const words = (Array.isArray(d.words) ? d.words : Array.isArray(d.cards) ? d.cards : []) as Record<string, unknown>[];
-          for (const w of words) {
-            const front = String(w.front ?? w.word ?? "").trim();
-            if (!front) continue;
-            cards.push(blankCard(front,
-              String(w.pinyin ?? w.pronunciation ?? "").trim(),
-              String(w.japanese ?? w.meaning ?? "").trim(),
-              String(w.example ?? "").trim(),
-              String(w.exampleJapanese ?? w.exampleMeaning ?? "").trim()));
-          }
-        }
-      } else {
-        cards = parseCsv(text)
-          .filter((r) => r[0]?.trim() && !/^(単語|word|front)$/i.test(r[0].trim()))
-          .map((r) => blankCard((r[0] || "").trim(), (r[1] || "").trim(), (r[2] || "").trim(), (r[3] || "").trim(), (r[4] || "").trim()));
-      }
-      if (cards.length === 0) { setMessage(`CSV / JSON ✕ ${t.errBadFormat}`); return; }
-      setMessage("");
-      setImportPreview({ cards, fileName: file.name });
-    } catch (e) { setMessage(e instanceof Error ? e.message : String(e)); }
-  };
-
-  const executeDeckImport = async () => {
-    if (!currentDeck || !importPreview || importBusy) return;
-    setImportBusy(true);
-    try {
-      const updated: Deck = { ...currentDeck, cards: [...currentDeck.cards, ...importPreview.cards] };
-      await persistDeck(updated);
-      setDecks((prev) => prev.map((d) => (d.name === updated.name ? updated : d)));
-      setMessage(`${importPreview.cards.length.toLocaleString()}${t.wordsUnit} ✓`);
-      setImportPreview(null); setImportConfirmed(false); setDeckPanel(null);
-    } catch (e) { setMessage(e instanceof Error ? e.message : String(e)); }
-    finally { setImportBusy(false); }
-  };
-
-  const renameDeck = async (deck: Deck) => {
-    const name = (renameValue ?? "").trim().replace(/\//g, "／");
-    if (!name || name === deck.name) { setRenameValue(null); return; }
-    if (decks.some((d) => d.name === name)) { setMessage(`「${name}」`); return; }
-    const renamed: Deck = { ...deck, name };
-    try {
-      await persistDeck(renamed);
-      const uid = auth.currentUser?.uid;
-      if (!uid) throw new Error(t.loginNeeded);
-      await deleteDoc(doc(db, "users", uid, "decks", deck.name));
-      setDecks((prev) => prev.map((d) => (d.name === deck.name ? renamed : d)));
-      setCurrentDeckName(name);
-      setRenameValue(null);
-    } catch (e) { setMessage(e instanceof Error ? e.message : String(e)); }
-  };
-
-  const deleteDeck = async (deck: Deck) => {
-    if (!confirm(`「${deck.name}」${t.deleteDeck}?`)) return;
-    saveFullBackup(decks, folders, records);
-    try {
-      const uid = auth.currentUser?.uid;
-      if (!uid) throw new Error(t.loginNeeded);
-      await deleteDoc(doc(db, "users", uid, "decks", deck.name));
-      setDecks((prev) => prev.filter((d) => d.name !== deck.name));
-      setView("home");
-    } catch (e) { setMessage(e instanceof Error ? e.message : String(e)); }
-  };
-
-  const moveDeck = async (deck: Deck, dir: -1 | 1) => {
-    const list = langGroups.find((g) => g.code === activeLang)?.decks ?? [];
-    const i = list.findIndex((d) => d.name === deck.name);
-    const k = i + dir;
-    if (i < 0 || k < 0 || k >= list.length) return;
-    const other = list[k];
-    const a: Deck = { ...deck, order: other.order ?? k };
-    const b: Deck = { ...other, order: deck.order ?? i };
-    setDecks((prev) => prev.map((d) => (d.name === a.name ? a : d.name === b.name ? b : d))
-      .sort((x, y) => (x.order ?? 0) - (y.order ?? 0)));
-    try { await persistDeck(a); await persistDeck(b); } catch (e) { console.error(e); }
-  };
-
-  const addLanguage = () => {
-    if (!extraLangs.includes(addLangValue) && !decks.some((d) => d.language === addLangValue)) {
-      const next = [...extraLangs, addLangValue];
-      setExtraLangs(next);
-      try { localStorage.setItem("anki-extra-languages", JSON.stringify(next)); } catch {}
+    if (defeated) {
+      nextWins += 1;
+      nextGold += 20 + save.level * 5;
+      nextExp += 35;
+      setVictory(true);
+      setMessage(t.victory);
+      newAchievements.push("first");
+      if (nextWins >= 5) newAchievements.push("wins5");
     }
-    setSelectedLang(addLangValue);
-  };
 
-  // ---- JSON download (Muse形式) ----
-  const downloadAllJson = () => downloadAllDecksJson(decks);
+    while (nextExp >= nextLevel * 100) {
+      nextExp -= nextLevel * 100;
+      nextLevel += 1;
+    }
 
-  const deckCard = (deck: Deck) => {
-    const st = deckStats(deck, decks, records);
+    if (nextLevel >= 3) newAchievements.push("level3");
+    if (nextCorrect >= 10) newAchievements.push("correct10");
+    if (nextStreak >= 5) newAchievements.push("streak5");
+
+    setSave((old) => ({
+      ...old,
+      level: nextLevel,
+      exp: nextExp,
+      gold: nextGold,
+      wins: nextWins,
+      correct: nextCorrect,
+      answered: nextAnswered,
+      bestStreak: Math.max(old.bestStreak, nextStreak),
+      achievements: Array.from(
+        new Set([...old.achievements, ...newAchievements])
+      ),
+    }));
+  }
+
+  function nextQuestion() {
+    if (gameOver) {
+      setPlayerHp(100);
+      setEnemyHp(30);
+      setQuestionIndex(0);
+      setEnemyNumber(1);
+      setStreak(0);
+      setChoice(null);
+      setAnswered(false);
+      setGameOver(false);
+      setVictory(false);
+      setMessage(t.retry);
+      return;
+    }
+
+    if (victory) {
+      setEnemyNumber((n) => n + 1);
+      setEnemyHp(30 + Math.min(enemyNumber, 10) * 5);
+      setPlayerHp(100);
+      setVictory(false);
+    }
+
+    setQuestionIndex((i) => (i + 1) % questions.length);
+    setChoice(null);
+    setAnswered(false);
+    setMessage(t.prompt);
+  }
+
+  function resetSave() {
+    if (!window.confirm(t.resetConfirm)) return;
+
+    setSave(INITIAL_SAVE);
+    setPlayerHp(100);
+    setEnemyHp(30);
+    setStreak(0);
+    setEnemyNumber(1);
+    setQuestionIndex(0);
+    setChoice(null);
+    setAnswered(false);
+    setVictory(false);
+    setGameOver(false);
+    setMessage(t.newAdventure);
+  }
+
+  if (!ready || !question) {
     return (
-      <div key={deck.name} className="deck-card">
-        <button type="button" className="deck-card-main" onClick={() => { setCurrentDeckName(deck.name); setView("deck"); setMessage(""); setDeckPanel(null); setImportPreview(null); }}>
-          {deck.coverImageUrl ? (
-            // eslint-disable-next-line @next/next/no-img-element
-            <img src={deck.coverImageUrl} alt="" className="deck-cover" />
-          ) : null}
-          <span className="deck-card-body">
-            <span className="deck-card-top">
-              <strong className="deck-name">{deck.name}</strong>
-              <span className="deck-count">{st.total.toLocaleString()}<small>{t.wordsUnit}</small></span>
-            </span>
-            <span className="badges">
-              <span className="badge lang">{langName(deck.language)}</span>
-              {deck.folderId && folders.some((f) => f.id === deck.folderId) && (
-                <span className="badge plain">📁 {folders.find((f) => f.id === deck.folderId)?.name}</span>
-              )}
-              <span className={`badge ${st.studiedToday ? "today" : "plain"}`}>{st.studiedToday ? `✓ ${t.studiedToday}` : t.notStudied}</span>
-              {st.rate !== null && (
-                <span className="badge plain"><span className="dot" style={{ background: rateColor(st.rate) }} />{t.memorization} {st.rate}%</span>
-              )}
-            </span>
-            <span className="deck-stats">
-              {t.review} {st.review}・{t.newCards} {st.fresh}・{t.learned} {st.learned}
-              {st.mistakeWait > 0 && <span className="mistake">・{t.mistakeWait} {st.mistakeWait}</span>}
-            </span>
-            <span className="deck-eta">
-              {t.remaining} {st.remaining.toLocaleString()}{t.wordsUnit}・{t.untilFinish} {t.approx}{fmtEstimate(st.estimateSec)}
-              {st.provisional && <span className="badge plain small">{t.provisional}</span>}
-            </span>
-          </span>
-        </button>
-        {reorderMode && (
-          <span className="reorder-btns">
-            <button type="button" aria-label="↑" onClick={() => void moveDeck(deck, -1)}>↑</button>
-            <button type="button" aria-label="↓" onClick={() => void moveDeck(deck, 1)}>↓</button>
-          </span>
-        )}
-      </div>
+      <main
+        style={{
+          padding: 40,
+          color: "white",
+          background: "#101629",
+          minHeight: "100vh",
+        }}
+      >
+        {!ready
+          ? t.preparing
+          : loadingCards
+            ? t.loadingDecks
+            : selectedDeckName
+              ? t.noDeckCards
+              : t.noQuestions}
+      </main>
     );
+  }
+
+  const page: React.CSSProperties = {
+    minHeight: "100vh",
+    padding: "24px 14px 48px",
+    background:
+      "radial-gradient(circle at top, #263b70, #101629 55%, #090d18)",
+    color: "#fff",
+    fontFamily: "Arial, sans-serif",
   };
 
-  if (!authReady || loading) {
-    return <main className="vocab-page"><p className="muted">{t.loading}</p><style jsx>{styles}</style></main>;
-  }
-  if (authReady && !authUser) {
-    return <main className="vocab-page"><p className="muted">{t.loginNeeded}</p><style jsx>{styles}</style></main>;
-  }
+  const content: React.CSSProperties = {
+    maxWidth: 850,
+    margin: "0 auto",
+  };
+
+  const button: React.CSSProperties = {
+    width: "100%",
+    padding: "14px 12px",
+    borderRadius: 12,
+    border: "1px solid rgba(255,255,255,0.18)",
+    background: "rgba(255,255,255,0.08)",
+    color: "white",
+    fontSize: 15,
+    fontWeight: 700,
+    cursor: "pointer",
+  };
+
+  const progressWidth = Math.min(100, (save.exp / expNeeded) * 100);
 
   return (
-    <main className="vocab-page">
-      {loadError && <p className="error">{loadError}</p>}
-      {message && view !== "study" && <p className="notice">{message}</p>}
+    <main style={page}>
+      <div style={content}>
+        <header
+          style={{
+            display: "flex",
+            justifyContent: "space-between",
+            gap: 12,
+            flexWrap: "wrap",
+            alignItems: "center",
+            marginBottom: 20,
+          }}
+        >
+          <div>
+            <h1
+              style={{
+                fontSize: "clamp(26px, 5vw, 38px)",
+                margin: "8px 0",
+              }}
+            >
+              ⚔️ LANGUAGE QUEST
+            </h1>
+          </div>
+        </header>
 
-      {view === "home" && (
-        <>
-          <div className="heading-row">
+        <section style={cardStyle}>
+          <label
+            htmlFor="language"
+            style={{
+              display: "block",
+              marginBottom: 8,
+              fontWeight: 700,
+            }}
+          >
+            {t.language}
+          </label>
+          <select
+            id="language"
+            value={language}
+            onChange={(e) => setLanguage(e.target.value)}
+            style={{ ...button, background: "#202e50" }}
+          >
+            {Object.keys(QUESTIONS).map((name) => (
+              <option key={name} value={name}>
+                {t.languageNames[name as keyof typeof t.languageNames]}
+              </option>
+            ))}
+          </select>
+        </section>
+
+        <section style={{ ...cardStyle, marginTop: 14 }}>
+          <label
+            htmlFor="anki-deck"
+            style={{
+              display: "block",
+              marginBottom: 8,
+              fontWeight: 700,
+            }}
+          >
+            {t.deck}
+          </label>
+          <select
+            id="anki-deck"
+            value={selectedDeckName}
+            onChange={(e) => setSelectedDeckName(e.target.value)}
+            style={{ ...button, background: "#202e50" }}
+            disabled={loadingCards}
+          >
+            <option value="">
+              {loadingCards ? t.loading : t.sample}
+            </option>
+            {ankiDecks.map((deck, index) => (
+              <option key={`${deck.name}-${index}`} value={deck.name}>
+                {deck.name}（{deck.language || t.unsetLanguage}・
+                {deck.cards.length}
+                {currentLanguage === "ja"
+                  ? "枚"
+                  : currentLanguage === "de"
+                    ? " Karten"
+                    : currentLanguage === "es"
+                      ? " tarjetas"
+                      : currentLanguage === "en"
+                        ? " cards"
+                        : "張"}
+                ）
+              </option>
+            ))}
+          </select>
+          <p
+            style={{
+              color: "#c4cee8",
+              fontSize: 13,
+              lineHeight: 1.7,
+              marginBottom: 0,
+            }}
+          >
+            {t.deckHelp}
+          </p>
+        </section>
+
+        <section style={{ ...cardStyle, marginTop: 14 }}>
+          <div
+            style={{
+              display: "flex",
+              justifyContent: "space-between",
+              gap: 10,
+              alignItems: "center",
+            }}
+          >
             <div>
-              <h1>{t.wordDecks}</h1>
-              <p className="muted">{t.all}{decks.length}{t.decksUnit}・{t.total}{totalWords.toLocaleString()}{t.wordsUnit}</p>
+              <div style={{ color: "#a9b9ff", fontSize: 12 }}>
+                {t.yourAdventurer}
+              </div>
+              <h2 style={{ margin: "6px 0", color: "#FF69B4" }}>
+                🛡️ {t.adventurer} Lv.{save.level}
+              </h2>
+            </div>
+            <div style={{ textAlign: "right" }}>
+              <div>🪙 {save.gold} GOLD</div>
+              <div style={{ color: "#a9b9ff", fontSize: 13 }}>
+                🏆 {t.wins} {save.wins}
+              </div>
             </div>
           </div>
 
-          <div className="create-row">
-            <button type="button" className="pill-btn create-btn" onClick={() => { setShowNewFolder((v) => !v); setShowNewDeck(false); setShowNewCard(false); }}>＋ {t.newFolder}</button>
-            <button type="button" className="pill-btn create-btn" onClick={() => { setShowNewDeck((v) => !v); setShowNewFolder(false); setShowNewCard(false); }}>＋ {t.newDeck}</button>
-            <button type="button" className="pill-btn create-btn" onClick={() => { setShowNewCard((v) => !v); setShowNewFolder(false); setShowNewDeck(false); if (!cardDeckName && decks[0]) setCardDeckName(decks[0].name); }}>＋ {t.newCard}</button>
+          <div
+            style={{
+              marginTop: 16,
+              marginBottom: 6,
+              display: "flex",
+              justifyContent: "space-between",
+              fontSize: 13,
+            }}
+          >
+            <span>EXP</span>
+            <span>
+              {save.exp} / {expNeeded}
+            </span>
+          </div>
+          <div
+            style={{
+              height: 10,
+              borderRadius: 10,
+              background: "#27314c",
+              overflow: "hidden",
+            }}
+          >
+            <div
+              style={{
+                height: "100%",
+                width: `${progressWidth}%`,
+                background: "linear-gradient(90deg,#647cf5,#9b8cff)",
+                transition: "width .3s",
+              }}
+            />
           </div>
 
-          {folders.length > 0 && (
-            <div className="folder-row">
-              {[...folders].sort((a, b) => (a.order ?? 0) - (b.order ?? 0)).map((f) => (
-                <span key={f.id} className="badge plain">📁 {f.name} {decks.filter((d) => d.folderId === f.id).length}{t.decksUnit}</span>
-              ))}
-            </div>
-          )}
-
-          {showNewFolder && (
-            <div className="panel">
-              <input className="input" placeholder={t.folderName} value={newFolderName} onChange={(e) => setNewFolderName(e.target.value)} />
-              <div className="row">
-                <button type="button" className="primary-btn" onClick={() => void createFolder()}>{t.create}</button>
-                <button type="button" className="ghost-btn" onClick={() => setShowNewFolder(false)}>{t.cancel}</button>
+          <div
+            style={{
+              marginTop: 14,
+              display: "grid",
+              gridTemplateColumns: "repeat(3,minmax(0,1fr))",
+              gap: 8,
+            }}
+          >
+            <div
+              style={{
+                background: "rgba(255,255,255,.05)",
+                borderRadius: 12,
+                padding: 10,
+                textAlign: "center",
+              }}
+            >
+              <div style={{ fontSize: 12, color: "#a9b9ff" }}>
+                {t.correctCount}
               </div>
+              <strong>{save.correct}</strong>
             </div>
-          )}
-
-          {showNewDeck && (
-            <div className="panel">
-              <input className="input" placeholder={t.deckName} value={newDeckName} onChange={(e) => setNewDeckName(e.target.value)} />
-              <select className="input" value={newDeckLang} onChange={(e) => setNewDeckLang(e.target.value)}>
-                {languageOptions.map(([code, label]) => <option key={code} value={code}>{language === "ja" ? label : langName(code)}</option>)}
-              </select>
-              {folders.length > 0 && (
-                <select className="input" aria-label={t.folderName} value={newDeckFolderId} onChange={(e) => setNewDeckFolderId(e.target.value)}>
-                  <option value="">📁 —</option>
-                  {folders.map((f) => <option key={f.id} value={f.id}>📁 {f.name}</option>)}
-                </select>
-              )}
-              <div className="row">
-                <button type="button" className="primary-btn" onClick={() => void createDeck()}>{t.create}</button>
-                <button type="button" className="ghost-btn" onClick={() => setShowNewDeck(false)}>{t.cancel}</button>
+            <div
+              style={{
+                background: "rgba(255,255,255,.05)",
+                borderRadius: 12,
+                padding: 10,
+                textAlign: "center",
+              }}
+            >
+              <div style={{ fontSize: 12, color: "#a9b9ff" }}>
+                {t.accuracy}
               </div>
+              <strong>{accuracy}%</strong>
             </div>
-          )}
-
-          {showNewCard && (
-            <div className="panel">
-              <label className="field-label">{t.chooseDeck}</label>
-              <select className="input" value={cardDeckName || decks[0]?.name || ""} onChange={(e) => setCardDeckName(e.target.value)}>
-                {decks.map((d) => <option key={d.name} value={d.name}>{d.name}（{langName(d.language)}）</option>)}
-              </select>
-              <input className="input" placeholder={t.word} value={cardFront} onChange={(e) => setCardFront(e.target.value)} />
-              <input className="input" placeholder={t.pronunciation} value={cardPron} onChange={(e) => setCardPron(e.target.value)} />
-              <input className="input" placeholder={t.meaning} value={cardMeaning} onChange={(e) => setCardMeaning(e.target.value)} />
-              <input className="input" placeholder={t.example} value={cardExample} onChange={(e) => setCardExample(e.target.value)} />
-              <input className="input" placeholder={t.exampleMeaning} value={cardExampleMeaning} onChange={(e) => setCardExampleMeaning(e.target.value)} />
-              <button type="button" className="primary-btn wide big" disabled={!cardFront.trim() || decks.length === 0 || savingCard}
-                onClick={() => void addCard()}>＋ {t.newCard}</button>
-              <button type="button" className="ghost-btn wide" onClick={() => setShowNewCard(false)}>{t.cancel}</button>
+            <div
+              style={{
+                background: "rgba(255,255,255,.05)",
+                borderRadius: 12,
+                padding: 10,
+                textAlign: "center",
+              }}
+            >
+              <div style={{ fontSize: 12, color: "#a9b9ff" }}>
+                {t.bestCombo}
+              </div>
+              <strong>{save.bestStreak}</strong>
             </div>
-          )}
+          </div>
+        </section>
 
-          <button type="button" className="json-btn" onClick={downloadAllJson}>
-            ⤓ {t.jsonDownload}
-            <small>{decks.length}{t.decksUnit}・{totalWords.toLocaleString()}{t.wordsUnit}</small>
+        <section
+          style={{
+            ...cardStyle,
+            marginTop: 14,
+            textAlign: "center",
+          }}
+        >
+          <div
+            style={{
+              display: "flex",
+              justifyContent: "space-between",
+              alignItems: "center",
+              fontSize: 13,
+              color: "#c4cee8",
+            }}
+          >
+            <span>
+              {t.quest} {enemyNumber}
+            </span>
+            <span>{t.enemy}</span>
+          </div>
+
+          <div style={{ fontSize: 82, margin: "8px 0" }}>
+            {gameOver ? "💫" : victory ? "🎉" : "🟢"}
+          </div>
+
+          <h2 style={{ margin: 4, color: "#000000" }}>
+            {gameOver ? t.failed : victory ? "VICTORY!" : t.slime}
+          </h2>
+
+          <div
+            style={{
+              margin: "12px auto",
+              maxWidth: 440,
+              textAlign: "left",
+            }}
+          >
+            <div
+              style={{
+                display: "flex",
+                justifyContent: "space-between",
+                fontSize: 12,
+                marginBottom: 5,
+              }}
+            >
+              <span>{t.enemyHp}</span>
+              <span>
+                {enemyHp} / {30 + Math.min(enemyNumber - 1, 10) * 5}
+              </span>
+            </div>
+            <div
+              style={{
+                height: 12,
+                background: "#422d45",
+                borderRadius: 10,
+                overflow: "hidden",
+              }}
+            >
+              <div
+                style={{
+                  height: "100%",
+                  width: `${
+                    Math.max(
+                      0,
+                      (enemyHp /
+                        (30 + Math.min(enemyNumber - 1, 10) * 5)) *
+                        100
+                    )
+                  }%`,
+                  background: "#f16d83",
+                  transition: "width .3s",
+                }}
+              />
+            </div>
+            <div
+              style={{
+                display: "flex",
+                justifyContent: "space-between",
+                fontSize: 12,
+                margin: "12px 0 5px",
+              }}
+            >
+              <span>{t.yourHp}</span>
+              <span>{playerHp} / 100</span>
+            </div>
+            <div
+              style={{
+                height: 12,
+                background: "#27314c",
+                borderRadius: 10,
+                overflow: "hidden",
+              }}
+            >
+              <div
+                style={{
+                  height: "100%",
+                  width: `${playerHp}%`,
+                  background: "#43d9a3",
+                  transition: "width .3s",
+                }}
+              />
+            </div>
+          </div>
+        </section>
+
+        <section
+          style={{
+            ...cardStyle,
+            marginTop: 14,
+            background: "#ffffff",
+            color: "#111827",
+            border: "1px solid #d1d5db",
+          }}
+        >
+          <div style={{ fontSize: 12, color: "#64748b" }}>
+            {selectedDeck
+              ? `${selectedDeck.name} · ${selectedDeck.language || language}`
+              : t.languageNames[
+                  language as keyof typeof t.languageNames
+                ]}{" "}
+            · {t.question} {questionIndex + 1} / {questions.length}
+          </div>
+
+          <h2
+            style={{
+              fontSize: "clamp(28px, 7vw, 42px)",
+              textAlign: "center",
+              margin: "22px 0 8px",
+              overflowWrap: "anywhere",
+            }}
+          >
+            {question.word}
+          </h2>
+          <p
+            style={{
+              textAlign: "center",
+              color: "#64748b",
+              marginBottom: 22,
+            }}
+          >
+            {t.askMeaning}
+          </p>
+
+          <div
+            style={{
+              display: "grid",
+              gridTemplateColumns: "repeat(auto-fit,minmax(135px,1fr))",
+              gap: 10,
+            }}
+          >
+            {question.choices.map((item) => {
+              const isAnswer = item === question.meaning;
+              const isSelected = item === choice;
+              let background = "rgba(255,255,255,0.06)";
+              let borderColor = "rgba(255,255,255,0.15)";
+
+              if (answered && isAnswer) {
+                background = "rgba(34,197,94,0.18)";
+                borderColor = "#43d9a3";
+              } else if (answered && isSelected) {
+                background = "rgba(244,63,94,0.18)";
+                borderColor = "#fb7185";
+              }
+
+              return (
+                <button
+                  key={item}
+                  onClick={() => answerQuestion(item)}
+                  disabled={answered || gameOver || victory}
+                  style={{
+                    ...button,
+                    color: "#111827",
+                    background,
+                    borderColor,
+                    minHeight: 60,
+                    opacity:
+                      answered && !isAnswer && !isSelected ? 0.55 : 1,
+                    cursor:
+                      answered || gameOver || victory
+                        ? "default"
+                        : "pointer",
+                  }}
+                >
+                  {item}
+                  {answered && isAnswer ? " ✓" : ""}
+                  {answered && isSelected && !isAnswer ? " ✕" : ""}
+                </button>
+              );
+            })}
+          </div>
+
+          <div
+            aria-live="polite"
+            style={{
+              textAlign: "center",
+              marginTop: 20,
+              lineHeight: 1.8,
+              color: victory
+                ? "#86efac"
+                : gameOver
+                  ? "#fda4af"
+                  : "#64748b",
+              minHeight: 30,
+            }}
+          >
+            {message}
+          </div>
+
+          {(answered || victory || gameOver) && (
+            <button
+              onClick={nextQuestion}
+              style={{
+                ...button,
+                marginTop: 12,
+                background: "#647cf5",
+                border: "none",
+              }}
+            >
+              {gameOver
+                ? t.retryButton
+                : victory
+                  ? t.nextEnemy
+                  : t.nextQuestion}
+            </button>
+          )}
+        </section>
+
+        <section style={{ ...cardStyle, marginTop: 14 }}>
+          <button
+            onClick={() => setShowAchievements((v) => !v)}
+            style={button}
+          >
+            {t.achievements} ({save.achievements.length}/
+            {ACHIEVEMENTS.length}) {showAchievements ? "▲" : "▼"}
           </button>
 
-          <div className="lang-tabs">
-            {langGroups.map((g) => (
-              <button key={g.code} type="button" className={`lang-tab ${g.code === activeLang ? "active" : ""}`}
-                onClick={() => setSelectedLang(g.code)}>
-                <strong>{langName(g.code)}</strong>
-                <small>{g.decks.length}{t.decksUnit} {g.words.toLocaleString()}{t.wordsUnit}</small>
-              </button>
-            ))}
-            <span className="lang-tab add">
-              <select aria-label={t.addLanguage} value={addLangValue} onChange={(e) => setAddLangValue(e.target.value)}>
-                {languageOptions.map(([code, label]) => <option key={code} value={code}>{language === "ja" ? label : langName(code)}</option>)}
-              </select>
-              <button type="button" onClick={addLanguage}>＋ {t.addLanguage}</button>
-            </span>
-          </div>
+          {showAchievements && (
+            <div
+              style={{
+                display: "grid",
+                gap: 10,
+                marginTop: 14,
+              }}
+            >
+              {ACHIEVEMENTS.map((a, index) => {
+                const earned = save.achievements.includes(a.id);
 
-          <div className="heading-row">
-            <h2>{langName(activeLang)} <small className="muted">{visibleDecks.length}{t.decksUnit}</small></h2>
-            <button type="button" className="pill-btn" onClick={() => setReorderMode((v) => !v)}>
-              {reorderMode ? t.done : `⠿ ${t.reorder}`}
-            </button>
-          </div>
-          <input className="input search" placeholder={t.search} value={query} onChange={(e) => setQuery(e.target.value)} />
-
-          {visibleDecks.length === 0
-            ? <p className="muted center">{t.noDecks}</p>
-            : <div className="deck-list">{visibleDecks.map(deckCard)}</div>}
-          <p className="tagline">{t.tagline}</p>
-        </>
-      )}
-
-      {view === "deck" && currentDeck && (() => {
-        const st = deckStats(currentDeck, decks, records);
-        const blocks = Math.ceil(currentDeck.cards.length / 100);
-        const nextBlock = (() => {
-          for (let b = 0; b < blocks; b++) {
-            const slice = currentDeck.cards.slice(b * 100, b * 100 + 100);
-            if (slice.some((c) => (c.reviewCount || 0) === 0)) return b;
-          }
-          return -1;
-        })();
-        return (
-          <>
-            <button type="button" className="ghost-btn" onClick={() => setView("home")}>‹ {t.back}</button>
-            <div className="heading-row">
-              <div>
-                <h1>{currentDeck.name}</h1>
-                <p className="muted">{langName(currentDeck.language)}・{st.total.toLocaleString()}{t.wordsUnit}
-                  {st.rate !== null && <>・<span className="dot" style={{ background: rateColor(st.rate) }} />{t.memorization} {st.rate}%</>}
-                </p>
-                <p className="muted small">{t.review} {st.review}・{t.newCards} {st.fresh}・{t.learned} {st.learned}
-                  {st.mistakeWait > 0 && <span className="mistake">・{t.mistakeWait} {st.mistakeWait}</span>}
-                  ・{t.remaining} {st.remaining.toLocaleString()}{t.wordsUnit}・{t.untilFinish} {t.approx}{fmtEstimate(st.estimateSec)}
-                  {st.provisional && ` (${t.provisional})`}
-                </p>
-              </div>
-            </div>
-
-            <div className="create-row">
-              <button type="button" className="pill-btn create-btn"
-                onClick={() => { setDeckPanel((v) => (v === "add" ? null : "add")); setCardDeckName(currentDeck.name); }}>＋ {t.newCard}</button>
-              <button type="button" className="pill-btn create-btn"
-                onClick={() => setDeckPanel((v) => (v === "import" ? null : "import"))}>⤒ {t.csvReadIn}</button>
-            </div>
-
-            {deckPanel === "add" && (
-              <div className="panel">
-                <input className="input" placeholder={t.word} value={cardFront} onChange={(e) => setCardFront(e.target.value)} />
-                <input className="input" placeholder={t.pronunciation} value={cardPron} onChange={(e) => setCardPron(e.target.value)} />
-                <input className="input" placeholder={t.meaning} value={cardMeaning} onChange={(e) => setCardMeaning(e.target.value)} />
-                <input className="input" placeholder={t.example} value={cardExample} onChange={(e) => setCardExample(e.target.value)} />
-                <input className="input" placeholder={t.exampleMeaning} value={cardExampleMeaning} onChange={(e) => setCardExampleMeaning(e.target.value)} />
-                <button type="button" className="primary-btn wide big" disabled={!cardFront.trim() || savingCard}
-                  onClick={() => void addCard()}>＋ {t.newCard}</button>
-                <button type="button" className="ghost-btn wide" onClick={() => setDeckPanel(null)}>{t.cancel}</button>
-              </div>
-            )}
-
-            {deckPanel === "import" && (
-              <div className="panel">
-                <p className="muted small" style={{ fontFamily: "monospace", overflowX: "auto", whiteSpace: "nowrap", userSelect: "all" }}>単語, 発音記号・拼音・ハングル発音, 母国語, 例文, 例文の母国語訳</p>
-                <label className="file-btn">
-                  {t.chooseCsv} / JSON
-                  <input type="file" accept=".csv,.json,text/csv,application/json" hidden
-                    onChange={(e) => { const f = e.target.files?.[0]; if (f) void handleDeckImportFile(f); e.target.value = ""; }} />
-                </label>
-                {importPreview && (
-                  <>
-                    <p className="preview">{importPreview.fileName}・＋{importPreview.cards.length.toLocaleString()}{t.wordsUnit}</p>
-                    <p className="muted small">{importPreview.cards.slice(0, 5).map((c) => c.front).join(" / ")}{importPreview.cards.length > 5 ? " …" : ""}</p>
-                    <label className="check">
-                      <input type="checkbox" checked={importConfirmed} onChange={(e) => setImportConfirmed(e.target.checked)} />
-                      {t.confirmCheck}
-                    </label>
-                    <button type="button" className="primary-btn wide big" disabled={!importConfirmed || importBusy}
-                      onClick={() => void executeDeckImport()}>⤒ {t.doImport}</button>
-                  </>
-                )}
-                <button type="button" className="ghost-btn wide" onClick={() => { setDeckPanel(null); setImportPreview(null); }}>{t.cancel}</button>
-              </div>
-            )}
-
-            <div className="format-row" role="group">
-              {([["choice", t.choice4], ["card", t.cardFormat], ["audio", t.audioOnly]] as [Format, string][]).map(([f, label]) => (
-                <button key={f} type="button" className={`chip ${format === f ? "active" : ""}`} onClick={() => setFormat(f)}>{label}</button>
-              ))}
-            </div>
-            <div className="mode-grid">
-              {([["50", t.sec50], ["unlimited", t.unlimited], ["round", t.round], ["weak", t.weakRetry]] as [Mode, string][]).map(([m, label]) => (
-                <button key={m} type="button" className="mode-btn" onClick={() => startStudy(currentDeck, m, null)}>{label}</button>
-              ))}
-            </div>
-
-            <div className="block-grid">
-              {Array.from({ length: blocks }, (_, b) => {
-                const slice = currentDeck.cards.slice(b * 100, b * 100 + 100);
-                const studied = slice.filter((c) => (c.reviewCount || 0) > 0).length;
-                const pct = slice.length ? Math.round((studied / slice.length) * 100) : 0;
-                const cOk = slice.reduce((n, c) => n + (c.correctCount || 0), 0);
-                const cNg = slice.reduce((n, c) => n + (c.incorrectCount || 0), 0);
-                const rate = cOk + cNg > 0 ? Math.round((cOk / (cOk + cNg)) * 100) : null;
-                const doneBlock = slice.length > 0 && studied === slice.length;
                 return (
-                  <button key={b} type="button" className={`block ${doneBlock ? "done-block" : ""} ${b === nextBlock ? "next" : ""}`}
-                    onClick={() => startStudy(currentDeck, "round", b)}>
-                    {!doneBlock && pct > 0 && <span className="block-fill" style={{ width: `${pct}%` }} />}
-                    <span className="block-label">{b * 100 + 1}–{b * 100 + slice.length}</span>
-                    <span className="block-sub">{studied}/{slice.length}</span>
-                    {rate !== null && <span className="block-rate"><span className="dot" style={{ background: rateColor(rate) }} />{rate}%</span>}
-                    {b === nextBlock && <span className="block-next">{t.nextBlock}</span>}
-                  </button>
-                );
-              })}
-            </div>
-
-            <div className="panel">
-              {renameValue === null ? (
-                <div className="row">
-                  <button type="button" className="ghost-btn" onClick={() => downloadDeckCsv(currentDeck)}>⤓ {t.csvWriteOut}</button>
-                  <button type="button" className="ghost-btn" onClick={() => downloadDeckJson(currentDeck)}>⤓ {t.deckExport}</button>
-                  <button type="button" className="ghost-btn" onClick={() => setRenameValue(currentDeck.name)}>{t.rename}</button>
-                  <button type="button" className="danger-btn" onClick={() => void deleteDeck(currentDeck)}>{t.deleteDeck}</button>
-                </div>
-              ) : (
-                <>
-                  <input className="input" value={renameValue} onChange={(e) => setRenameValue(e.target.value)} />
-                  <div className="row">
-                    <button type="button" className="primary-btn" onClick={() => void renameDeck(currentDeck)}>{t.create === "作成" ? "保存" : t.done}</button>
-                    <button type="button" className="ghost-btn" onClick={() => setRenameValue(null)}>{t.cancel}</button>
+                  <div
+                    key={a.id}
+                    style={{
+                      display: "flex",
+                      gap: 12,
+                      alignItems: "center",
+                      padding: 12,
+                      borderRadius: 12,
+                      background: earned
+                        ? "rgba(250,204,21,.12)"
+                        : "rgba(255,255,255,.035)",
+                      opacity: earned ? 1 : 0.55,
+                    }}
+                  >
+                    <div style={{ fontSize: 28 }}>
+                      {earned ? a.icon : "🔒"}
+                    </div>
+                    <div>
+                      <strong>{t.achievementNames[index]}</strong>
+                      <div
+                        style={{
+                          fontSize: 13,
+                          color: "#c4cee8",
+                          marginTop: 4,
+                        }}
+                      >
+                        {t.achievementDescriptions[index]}
+                      </div>
+                    </div>
+                    <div
+                      style={{
+                        marginLeft: "auto",
+                        fontSize: 12,
+                        color: earned ? "#fde68a" : "#a0aec0",
+                      }}
+                    >
+                      {earned ? t.earned : t.notEarned}
+                    </div>
                   </div>
-                </>
-              )}
-            </div>
-          </>
-        );
-      })()}
-
-      {view === "study" && currentDeck && currentCard && (
-        <div className="study" onClick={() => { if (feedback) advance(); }}>
-          <div className="study-top">
-            <button type="button" className="ghost-btn" onClick={(e) => { e.stopPropagation(); finishStudy(); }}>{t.quit}</button>
-            <span className="muted">
-              {sessionBlock !== null ? `${sessionBlock * 100 + 1}–${sessionBlock * 100 + queue.length}・` : ""}
-              {index + 1}{sessionMode === "round" || sessionBlock !== null ? `/${queue.length}` : ""}
-              ・<span className="ok-text">○{correctCount}</span> <span className="ng-text">✕{incorrectCount}</span>
-              {sessionMode === "50" && <strong className="timer"> {remainingSec}s</strong>}
-            </span>
-          </div>
-          <div className="progress"><span style={{ width: `${queue.length ? ((index) / queue.length) * 100 : 0}%` }} /></div>
-
-          <div className="study-card">
-            {format === "audio" && !revealed ? (
-              <button type="button" className="listen-btn" aria-label={t.listen}
-                onClick={(e) => { e.stopPropagation(); speak(currentCard.front, currentDeck.language); }}>🔊</button>
-            ) : (
-              <>
-                <button type="button" className="front-word"
-                  onClick={(e) => { e.stopPropagation(); speak(currentCard.front, currentDeck.language); }}>
-                  {currentCard.front}
-                </button>
-                {currentCard.pinyin && <p className="pron">{currentCard.pinyin}</p>}
-              </>
-            )}
-            {revealed && (
-              <div className={`answer-box ${feedback ? (feedback.correct ? "ok" : "ng") : ""}`}>
-                <strong>{feedback ? (feedback.correct ? `○ ${t.correct}` : `✕ ${t.incorrect}`) : ""}</strong>
-                <p className="meaning">{currentCard.japanese}</p>
-                {currentCard.example && <p className="example">{currentCard.example}</p>}
-                {currentCard.exampleJapanese && <p className="muted small">{currentCard.exampleJapanese}</p>}
-              </div>
-            )}
-          </div>
-
-          {format === "card" ? (
-            revealed && !feedback ? (
-              <div className="judge-row">
-                <button type="button" className="judge ng" onClick={(e) => { e.stopPropagation(); answer(false, ""); }}>✕ {t.didntKnow}</button>
-                <button type="button" className="judge ok" onClick={(e) => { e.stopPropagation(); answer(true, ""); }}>○ {t.knew}</button>
-              </div>
-            ) : !feedback ? (
-              <button type="button" className="primary-btn wide big"
-                onClick={(e) => { e.stopPropagation(); setRevealed(true); }}>{t.tapReveal}</button>
-            ) : null
-          ) : (
-            <div className="choice-grid">
-              {choices.map((choice) => {
-                const isAnswer = choice === currentCard.japanese;
-                const isSelected = feedback?.selected === choice;
-                const cls = feedback ? (isAnswer ? "choice correct" : isSelected ? "choice wrong" : "choice dim") : "choice";
-                return (
-                  <button key={choice} type="button" className={cls}
-                    onClick={(e) => { e.stopPropagation(); if (feedback) advance(); else answer(isAnswer, choice); }}>
-                    {choice}
-                  </button>
                 );
               })}
             </div>
           )}
-        </div>
-      )}
+        </section>
 
-      {view === "result" && result && (
-        <div className="result">
-          <h1>{t.result} 🎉</h1>
-          <div className="result-grid">
-            <div><small>{t.correct}</small><strong>{result.correct}/{result.answered}</strong></div>
-            <div><small>{t.accuracy}</small><strong>{result.answered ? Math.round((result.correct / result.answered) * 100) : 0}%</strong></div>
-            <div><small>{t.studyTime}</small><strong>{fmtDuration(result.durationSec)}</strong></div>
-            <div><small>{t.xpGained}</small><strong>+{result.xp} XP</strong></div>
-            <div><small>{t.level}</small><strong>Lv.{levelOf(totalXp)}</strong></div>
-          </div>
-          <div className="row center">
-            {currentDeck && <button type="button" className="primary-btn" onClick={() => startStudy(currentDeck, sessionMode, sessionBlock)}>{t.again}</button>}
-            <button type="button" className="ghost-btn" onClick={() => setView(currentDeck ? "deck" : "home")}>{t.back}</button>
-            <button type="button" className="ghost-btn" onClick={() => setView("home")}>{t.home}</button>
-          </div>
-        </div>
-      )}
+        <section style={{ ...cardStyle, marginTop: 14 }}>
+          <button
+            onClick={() => setShowStats((v) => !v)}
+            style={button}
+          >
+            {t.stats} {showStats ? "▲" : "▼"}
+          </button>
 
-      <style jsx>{styles}</style>
+          {showStats && (
+            <div style={{ marginTop: 14, lineHeight: 2 }}>
+              <div>
+                {t.totalAnswered}：{save.answered}
+              </div>
+              <div>
+                {t.correctCount}：{save.correct}
+              </div>
+              <div>
+                {t.defeated}：{save.wins}
+              </div>
+              <div>
+                {t.bestStreak}：{save.bestStreak}
+              </div>
+              <div>
+                {t.currentLevel}：{save.level}
+              </div>
+            </div>
+          )}
+        </section>
+
+        <button
+          onClick={resetSave}
+          style={{
+            ...button,
+            marginTop: 18,
+            color: "#fda4af",
+            background: "transparent",
+          }}
+        >
+          {t.reset}
+        </button>
+
+        <p
+          style={{
+            textAlign: "center",
+            fontSize: 12,
+            color: "#8491b4",
+            marginTop: 22,
+            lineHeight: 1.8,
+          }}
+        >
+          {t.saved}
+        </p>
+      </div>
     </main>
   );
 }
-
