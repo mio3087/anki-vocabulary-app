@@ -1170,9 +1170,6 @@ export default function Page() {
 
       {view === "home" && (
         <>
-          <div className="home-top-row">
-            <a className="gear-btn" href="/settings" aria-label={t.settings} title={t.settings}>⚙</a>
-          </div>
           <a className="record-card" href="/study-data">
             <span className="record-icon" aria-hidden>▥</span>
             <span>
@@ -1222,10 +1219,6 @@ export default function Page() {
               </select>
               <button type="button" onClick={addLanguage}>＋ {t.addLanguage}</button>
             </span>
-          </div>
-
-          <div className="heart-row">
-            <a className="heart" href="/settings#support" aria-label={t.support} title={t.support}>☕</a>
           </div>
 
           <div className="heading-row">
@@ -1529,8 +1522,6 @@ const styles = `
 .vocab-page h2 { font-size: 19px; margin: 0 0 10px; }
 .muted { color: #8A8296; } .small { font-size: 13px; } .center { text-align: center; }
 .error { color: #B44848; } .notice { background: #F3E8EC; border-radius: 12px; padding: 10px 14px; }
-.home-top-row { display: flex; justify-content: flex-end; margin-bottom: 10px; }
-.gear-btn { display: inline-flex; width: 44px; height: 44px; align-items: center; justify-content: center; border-radius: 999px; background: #fff; border: 1px solid #EDE4E8; color: #6E5A6E; font-size: 22px; line-height: 1; text-decoration: none; }
 .record-card { display: flex; align-items: center; gap: 14px; background: #fff; border: 1px solid #EDE4E8; border-radius: 18px; padding: 16px 18px; text-decoration: none; color: inherit; margin-bottom: 22px; }
 .record-card strong { display: block; font-size: 18px; }
 .record-card small { color: #8A8296; }
@@ -1563,8 +1554,6 @@ const styles = `
 .lang-tab.add { border-style: dashed; align-items: stretch; }
 .lang-tab.add select { border: none; background: transparent; font-size: 14px; color: inherit; }
 .lang-tab.add button { border: none; background: transparent; color: #7A4A5E; font-weight: 600; cursor: pointer; padding: 4px; }
-.heart-row { text-align: center; padding: 10px 0 2px; }
-.heart { font-size: 22px; text-decoration: none; display: inline-flex; width: 44px; height: 44px; align-items: center; justify-content: center; }
 .deck-list { display: grid; gap: 12px; }
 .deck-card { display: flex; gap: 8px; align-items: stretch; }
 .deck-card-main { flex: 1; display: flex; gap: 14px; text-align: left; background: #fff; border: 1px solid #EDE4E8; border-radius: 18px; padding: 16px 18px; cursor: pointer; color: inherit; min-width: 0; }
