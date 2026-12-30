@@ -8,19 +8,11 @@ import { useLanguage } from "@/app/component/AppLanguage";
 import {
   X,
   Menu,
-  ChartNoAxesColumn,
   CalendarDays,
   Layers3,
-  Route,
-  PawPrint,
   Settings2,
   UserRound,
   ArrowUpRight,
-  Map,
-  BookOpen,
-  Award,
-  Brain,
-  ChevronDown,
 } from "lucide-react";
 
 const squareButtonStyle = {
@@ -1310,7 +1302,6 @@ const translations = {
 
 export default function AnkiSidebar() {
   const [open, setOpen] = useState(false);
-  const [otherOpen, setOtherOpen] = useState(false);
   const pathname = usePathname();
   const { language } = useLanguage();
 
@@ -1323,16 +1314,6 @@ export default function AnkiSidebar() {
   const mainItems = [
     { label: t("nav.decks"), href: "/", icon: Layers3 },
     { label: t("nav.calendar"), href: "/calendar", icon: CalendarDays },
-    { label: t("nav.plan"), href: "/plan", icon: Route },
-  ];
-
-  const otherItems = [
-    { label: t("nav.realityCheck"), href: "/understanding-analytics", icon: Brain },
-    { label: t("nav.studyData"), href: "/study-data", icon: ChartNoAxesColumn },
-    { label: t("nav.materials"), href: "/materials", icon: BookOpen },
-    { label: t("nav.exam"), href: "/exam", icon: Award },
-    { label: t("nav.world"), href: "/language-world", icon: Map },
-    { label: t("nav.moments"), href: "/little-moments", icon: PawPrint },
     { label: t("nav.settings"), href: "/settings", icon: Settings2 },
   ];
 
@@ -1471,7 +1452,7 @@ export default function AnkiSidebar() {
             border-stone-200/80 px-5 py-5"
         >
           <Link
-            href="/materials"
+            href="/"
             onClick={() => setOpen(false)}
             className="flex min-w-0 items-center gap-3"
           >
@@ -1515,49 +1496,10 @@ export default function AnkiSidebar() {
         </div>
 
         <nav
-          className="flex-1 space-y-6 overflow-y-auto px-3 py-6"
+          className="flex-1 overflow-y-auto px-3 py-6"
           aria-label={t("sidebar.navigation")}
         >
-          <section>
-            <h2
-              className="mb-2 px-3 text-[10px] font-semibold
-                tracking-[0.16em] text-stone-500"
-            >
-              {t("nav.daily")}
-            </h2>
-
-            <div className="space-y-1">{mainItems.map(renderNavItem)}</div>
-          </section>
-
-          <section>
-            <button
-              type="button"
-              onClick={() => setOtherOpen((v) => !v)}
-              aria-expanded={otherOpen}
-              className="flex w-full items-center justify-between
-                px-3 py-1 text-left"
-            >
-              <span
-                className="text-[10px] font-semibold
-                  tracking-[0.16em] text-stone-500"
-              >
-                {t("nav.otherFeatures")}
-              </span>
-              <ChevronDown
-                size={14}
-                className={`text-stone-400 transition-transform duration-200 ${
-                  otherOpen ? "rotate-180" : ""
-                }`}
-              />
-            </button>
-
-            {otherOpen && (
-              <div className="mt-2 space-y-1">
-                {otherItems.map(renderNavItem)}
-              </div>
-            )}
-          </section>
-
+          <div className="space-y-1">{mainItems.map(renderNavItem)}</div>
         </nav>
 
         <div className="border-t border-stone-200/80 p-4">
