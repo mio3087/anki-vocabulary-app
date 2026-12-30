@@ -3919,6 +3919,19 @@ export default function SettingsPage() {
     useState<RestoreResult | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const langListRef = useRef<HTMLDivElement>(null);
+  const selectedLangRef = useRef<HTMLButtonElement>(null);
+
+  // Keep the selected language pill visible inside the scroll area.
+  useEffect(() => {
+    const list = langListRef.current;
+    const selected = selectedLangRef.current;
+    if (!list || !selected || langQuery) return;
+    const top = selected.offsetTop - list.offsetTop;
+    if (top < list.scrollTop || top + selected.offsetHeight > list.scrollTop + list.clientHeight) {
+      list.scrollTop = top - list.clientHeight / 2 + selected.offsetHeight / 2;
+    }
+  }, [appLanguage, langQuery]);
 
   const t = translations[appLanguage];
 
@@ -4480,19 +4493,28 @@ export default function SettingsPage() {
                   outline: "none",
                 }}
               />
+              <style>{`
+                .lang-scroll::-webkit-scrollbar { width: 10px; }
+                .lang-scroll::-webkit-scrollbar-track { background: #F1E6DC; border-radius: 999px; }
+                .lang-scroll::-webkit-scrollbar-thumb { background: #C9A3B5; border-radius: 999px; border: 2px solid #FAF6F0; }
+              `}</style>
               <div
+                ref={langListRef}
+                className="lang-scroll"
                 style={{
                   display: "grid",
                   gridTemplateColumns: "repeat(auto-fill, minmax(128px, 1fr))",
                   gap: "8px",
                   maxHeight: "240px",
-                  overflowY: "auto",
+                  overflowY: "scroll",
+                  overscrollBehavior: "contain",
                   marginTop: "10px",
                   padding: "10px",
                   background: "#FAF6F0",
                   border: "1px solid #EFE4DA",
                   borderRadius: "18px",
                   scrollbarWidth: "thin",
+                  scrollbarColor: "#C9A3B5 #F1E6DC",
                 }}
               >
                 {appLanguages
@@ -4509,6 +4531,7 @@ export default function SettingsPage() {
                   .map((language) => (
                     <button
                       key={language.value}
+                      ref={appLanguage === language.value ? selectedLangRef : undefined}
                       type="button"
                       aria-pressed={appLanguage === language.value}
                       onClick={() => {
@@ -4805,10 +4828,6 @@ export default function SettingsPage() {
               ))}
             </div>
             <div style={{ marginTop: "18px", display: "grid", gap: "14px" }}>
-              <div>
-                <h3 style={{ fontSize: "14px", margin: "0 0 4px" }}>{t.howTo}</h3>
-                <p style={{ fontSize: "13px", color: "#68756A", lineHeight: 1.7, margin: 0 }}>{t.howToBody}</p>
-              </div>
               <div>
                 <h3 style={{ fontSize: "14px", margin: "0 0 4px" }}>{t.contact}</h3>
                 <p style={{ fontSize: "13px", color: "#68756A", lineHeight: 1.7, margin: 0 }}>
