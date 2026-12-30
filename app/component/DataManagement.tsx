@@ -24,10 +24,11 @@ type Props = {
   language: string;
   langName: (code: string) => string;
   persistDeck: (deck: Deck) => Promise<void>;
+  uid: string;
   setMessage: (message: string) => void;
 };
 
-export default function DataManagement({ decks, folders, records, setDecks, setFolders, setRecords, t, language, langName, persistDeck, setMessage }: Props) {
+export default function DataManagement({ decks, folders, records, setDecks, setFolders, setRecords, t, language, langName, persistDeck, uid, setMessage }: Props) {
   const totalWords = decks.reduce((n, d) => n + d.cards.length, 0);
   const downloadAllJson = () => downloadAllDecksJson(decks);
 
@@ -286,7 +287,7 @@ export default function DataManagement({ decks, folders, records, setDecks, setF
     }
   };
   const executeReplace = async () => {
-    if (!replacePreview || !replaceBackupDone || !replaceConfirmed || replaceBusy) return;
+    if (!uid || !replacePreview || !replaceBackupDone || !replaceConfirmed || replaceBusy) return;
     if (!confirm(`${decks.length} → ${replacePreview.decks.length} ${t.decksUnit} / ${replacePreview.sourceWords.toLocaleString()}${t.wordsUnit}. OK?`)) return;
     setReplaceBusy(true);
     try {
@@ -298,7 +299,7 @@ export default function DataManagement({ decks, folders, records, setDecks, setF
       const oldDecks = decks.filter((d) => !newNames.has(d.name));
       for (let i = 0; i < oldDecks.length; i++) {
         setMessage(`✕ ${i + 1}/${oldDecks.length}: ${oldDecks[i].name}`);
-        await deleteDoc(doc(db, "decks", oldDecks[i].name));
+        await deleteDoc(doc(db, "users", uid, "decks", oldDecks[i].name));
       }
       setDecks(replacePreview.decks);
       setReplacePreview(null);
@@ -443,32 +444,32 @@ export default function DataManagement({ decks, folders, records, setDecks, setF
     }
   };
   const executeRestore = async () => {
-    if (!restorePreview || !restoreBackupDone || !restoreConfirmed || restoreBusy) return;
+    if (!uid || !restorePreview || !restoreBackupDone || !restoreConfirmed || restoreBusy) return;
     setRestoreBusy(true);
     setRestoreError("");
     try {
       type Op = (batch: ReturnType<typeof writeBatch>) => void;
       const ops: Op[] = [];
       for (const deck of restorePreview.decks) {
-        ops.push((batch) => batch.set(doc(db, "decks", deck.name), stripUndefined(deck) as Deck));
+        ops.push((batch) => batch.set(doc(db, "users", uid, "decks", deck.name), stripUndefined(deck) as Deck));
       }
       for (const folder of restorePreview.folders) {
-        ops.push((batch) => batch.set(doc(db, "folders", folder.id), stripUndefined(folder) as Folder));
+        ops.push((batch) => batch.set(doc(db, "users", uid, "folders", folder.id), stripUndefined(folder) as Folder));
       }
       for (const record of restorePreview.studyRecords) {
-        ops.push((batch) => batch.set(doc(db, "studyRecords", record.id), stripUndefined(record) as StudyRecord));
+        ops.push((batch) => batch.set(doc(db, "users", uid, "studyRecords", record.id), stripUndefined(record) as StudyRecord));
       }
       const newDeckNames = new Set(restorePreview.decks.map((d) => d.name));
       for (const deck of decks.filter((d) => !newDeckNames.has(d.name))) {
-        ops.push((batch) => batch.delete(doc(db, "decks", deck.name)));
+        ops.push((batch) => batch.delete(doc(db, "users", uid, "decks", deck.name)));
       }
       const newFolderIds = new Set(restorePreview.folders.map((f) => f.id));
       for (const folder of folders.filter((f) => !newFolderIds.has(f.id))) {
-        ops.push((batch) => batch.delete(doc(db, "folders", folder.id)));
+        ops.push((batch) => batch.delete(doc(db, "users", uid, "folders", folder.id)));
       }
       const newRecordIds = new Set(restorePreview.studyRecords.map((r) => r.id));
       for (const record of records.filter((r) => !newRecordIds.has(r.id))) {
-        ops.push((batch) => batch.delete(doc(db, "studyRecords", record.id)));
+        ops.push((batch) => batch.delete(doc(db, "users", uid, "studyRecords", record.id)));
       }
       const chunkSize = 400;
       for (let i = 0; i < ops.length; i += chunkSize) {
