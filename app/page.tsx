@@ -8,10 +8,10 @@ import { onAuthStateChanged, type User } from "firebase/auth";
 import { useLanguage } from "@/app/component/AppLanguage";
 import { auth, db } from "@/lib/firebase";
 import {
-  L, createId, dateKey, deckStats, downloadAllDecksJson, downloadDeckCsv,
+  L, createId, dateKey, deckStats, downloadAllDecksJson, downloadDeckCsv, downloadDeckJson,
   fmtDuration, fmtEstimate, languageLabelJa, languageOptions, levelOf,
   rateColor, recordTimestamp, saveFullBackup, shuffle, stripUndefined,
-  todayKey, vocabStyles as styles, xpOf,
+  vocabStyles as styles, xpOf,
   type Card, type Deck, type Folder, type Format, type Labels, type Mode,
   type StudyRecord, type View,
 } from "@/app/component/vocabShared";
@@ -43,6 +43,17 @@ export default function Page() {
   const [newDeckName, setNewDeckName] = useState("");
   const [newDeckLang, setNewDeckLang] = useState("en-US");
   const [renameValue, setRenameValue] = useState<string | null>(null);
+  const [showNewFolder, setShowNewFolder] = useState(false);
+  const [newFolderName, setNewFolderName] = useState("");
+  const [newDeckFolderId, setNewDeckFolderId] = useState("");
+  const [showNewCard, setShowNewCard] = useState(false);
+  const [cardDeckName, setCardDeckName] = useState("");
+  const [cardFront, setCardFront] = useState("");
+  const [cardPron, setCardPron] = useState("");
+  const [cardMeaning, setCardMeaning] = useState("");
+  const [cardExample, setCardExample] = useState("");
+  const [cardExampleMeaning, setCardExampleMeaning] = useState("");
+  const [savingCard, setSavingCard] = useState(false);
   const [addLangValue, setAddLangValue] = useState("fr-FR");
 
   // study session
@@ -174,18 +185,6 @@ export default function Page() {
   const visibleDecks = (langGroups.find((g) => g.code === activeLang)?.decks ?? [])
     .filter((d) => !query.trim() || d.name.toLowerCase().includes(query.trim().toLowerCase()));
 
-  const todayStats = useMemo(() => {
-    const tk = todayKey();
-    const todays = records.filter((r) => r.date === tk);
-    const answered = todays.reduce((n, r) => n + r.answered, 0);
-    const correct = todays.reduce((n, r) => n + r.correct, 0);
-    const days = new Set(records.filter((r) => r.answered > 0).map((r) => r.date));
-    let streak = 0;
-    const cursor = new Date();
-    if (!days.has(dateKey(cursor))) cursor.setDate(cursor.getDate() - 1);
-    while (days.has(dateKey(cursor))) { streak++; cursor.setDate(cursor.getDate() - 1); }
-    return { answered, rate: answered > 0 ? Math.round((correct / answered) * 100) : 0, streak };
-  }, [records]);
   const totalXp = records.reduce((n, r) => n + xpOf(r.correct, r.incorrect), 0);
 
   const langName = (code: string) => {
@@ -358,7 +357,7 @@ export default function Page() {
     const name = newDeckName.trim().replace(/\//g, "／");
     if (!name) return;
     if (decks.some((d) => d.name === name)) { setMessage(`「${name}」`); return; }
-    const deck: Deck = { name, language: newDeckLang, cards: [], folderId: null, coverImageUrl: "", order: decks.length };
+    const deck: Deck = { name, language: newDeckLang, cards: [], folderId: newDeckFolderId || null, coverImageUrl: "", order: decks.length };
     try {
       await persistDeck(deck);
       setDecks((prev) => [...prev, deck]);
@@ -367,6 +366,42 @@ export default function Page() {
       setShowNewDeck(false);
       setMessage("");
     } catch (e) { setMessage(e instanceof Error ? e.message : String(e)); }
+  };
+
+  const createFolder = async () => {
+    const name = newFolderName.trim().replace(/\//g, "／");
+    if (!name) return;
+    if (folders.some((f) => f.name === name)) { setMessage(`「${name}」`); return; }
+    const folder: Folder = { id: createId(), name, order: folders.length };
+    try {
+      await setDoc(doc(db, "folders", folder.id), stripUndefined(folder) as Folder);
+      setFolders((prev) => [...prev, folder]);
+      setNewFolderName("");
+      setShowNewFolder(false);
+      setMessage("");
+    } catch (e) { setMessage(e instanceof Error ? e.message : String(e)); }
+  };
+
+  const addCard = async () => {
+    const deck = decks.find((d) => d.name === cardDeckName) ?? decks[0];
+    const front = cardFront.trim();
+    if (!deck || !front || savingCard) return;
+    const card: Card = {
+      id: createId(), front, pinyin: cardPron.trim(), japanese: cardMeaning.trim(),
+      example: cardExample.trim(), exampleJapanese: cardExampleMeaning.trim(),
+      reviewCount: 0, correctCount: 0, incorrectCount: 0, correctStreak: 0,
+      lastReviewedAt: 0, learningStatus: "unlearned", nextReviewAt: null,
+    };
+    const updated: Deck = { ...deck, cards: [...deck.cards, card] };
+    setSavingCard(true);
+    try {
+      await persistDeck(updated);
+      setDecks((prev) => prev.map((d) => (d.name === updated.name ? updated : d)));
+      setCardFront(""); setCardPron(""); setCardMeaning("");
+      setCardExample(""); setCardExampleMeaning("");
+      setMessage(`✓ ${front}`);
+    } catch (e) { setMessage(e instanceof Error ? e.message : String(e)); }
+    finally { setSavingCard(false); }
   };
 
   const renameDeck = async (deck: Deck) => {
@@ -434,6 +469,9 @@ export default function Page() {
             </span>
             <span className="badges">
               <span className="badge lang">{langName(deck.language)}</span>
+              {deck.folderId && folders.some((f) => f.id === deck.folderId) && (
+                <span className="badge plain">📁 {folders.find((f) => f.id === deck.folderId)?.name}</span>
+              )}
               <span className={`badge ${st.studiedToday ? "today" : "plain"}`}>{st.studiedToday ? `✓ ${t.studiedToday}` : t.notStudied}</span>
               {st.rate !== null && (
                 <span className="badge plain"><span className="dot" style={{ background: rateColor(st.rate) }} />{t.memorization} {st.rate}%</span>
@@ -473,22 +511,36 @@ export default function Page() {
 
       {view === "home" && (
         <>
-          <a className="record-card" href="/study-data">
-            <span className="record-icon" aria-hidden>▥</span>
-            <span>
-              <strong>{t.record}</strong>
-              <small>{t.today} {todayStats.answered}{t.cardsUnit}・{t.streak} {todayStats.streak}{t.daysUnit}・{t.accuracy} {todayStats.rate}%・Lv.{levelOf(totalXp)}</small>
-            </span>
-            <span className="chev" aria-hidden>›</span>
-          </a>
-
           <div className="heading-row">
             <div>
               <h1>{t.wordDecks}</h1>
               <p className="muted">{t.all}{decks.length}{t.decksUnit}・{t.total}{totalWords.toLocaleString()}{t.wordsUnit}</p>
             </div>
-            <button type="button" className="pill-btn" onClick={() => setShowNewDeck((v) => !v)}>＋ {t.newDeck}</button>
           </div>
+
+          <div className="create-row">
+            <button type="button" className="pill-btn create-btn" onClick={() => { setShowNewFolder((v) => !v); setShowNewDeck(false); setShowNewCard(false); }}>＋ {t.newFolder}</button>
+            <button type="button" className="pill-btn create-btn" onClick={() => { setShowNewDeck((v) => !v); setShowNewFolder(false); setShowNewCard(false); }}>＋ {t.newDeck}</button>
+            <button type="button" className="pill-btn create-btn" onClick={() => { setShowNewCard((v) => !v); setShowNewFolder(false); setShowNewDeck(false); if (!cardDeckName && decks[0]) setCardDeckName(decks[0].name); }}>＋ {t.newCard}</button>
+          </div>
+
+          {folders.length > 0 && (
+            <div className="folder-row">
+              {[...folders].sort((a, b) => (a.order ?? 0) - (b.order ?? 0)).map((f) => (
+                <span key={f.id} className="badge plain">📁 {f.name} {decks.filter((d) => d.folderId === f.id).length}{t.decksUnit}</span>
+              ))}
+            </div>
+          )}
+
+          {showNewFolder && (
+            <div className="panel">
+              <input className="input" placeholder={t.folderName} value={newFolderName} onChange={(e) => setNewFolderName(e.target.value)} />
+              <div className="row">
+                <button type="button" className="primary-btn" onClick={() => void createFolder()}>{t.create}</button>
+                <button type="button" className="ghost-btn" onClick={() => setShowNewFolder(false)}>{t.cancel}</button>
+              </div>
+            </div>
+          )}
 
           {showNewDeck && (
             <div className="panel">
@@ -496,10 +548,33 @@ export default function Page() {
               <select className="input" value={newDeckLang} onChange={(e) => setNewDeckLang(e.target.value)}>
                 {languageOptions.map(([code, label]) => <option key={code} value={code}>{language === "ja" ? label : langName(code)}</option>)}
               </select>
+              {folders.length > 0 && (
+                <select className="input" aria-label={t.folderName} value={newDeckFolderId} onChange={(e) => setNewDeckFolderId(e.target.value)}>
+                  <option value="">📁 —</option>
+                  {folders.map((f) => <option key={f.id} value={f.id}>📁 {f.name}</option>)}
+                </select>
+              )}
               <div className="row">
                 <button type="button" className="primary-btn" onClick={() => void createDeck()}>{t.create}</button>
                 <button type="button" className="ghost-btn" onClick={() => setShowNewDeck(false)}>{t.cancel}</button>
               </div>
+            </div>
+          )}
+
+          {showNewCard && (
+            <div className="panel">
+              <label className="field-label">{t.chooseDeck}</label>
+              <select className="input" value={cardDeckName || decks[0]?.name || ""} onChange={(e) => setCardDeckName(e.target.value)}>
+                {decks.map((d) => <option key={d.name} value={d.name}>{d.name}（{langName(d.language)}）</option>)}
+              </select>
+              <input className="input" placeholder={t.word} value={cardFront} onChange={(e) => setCardFront(e.target.value)} />
+              <input className="input" placeholder={t.pronunciation} value={cardPron} onChange={(e) => setCardPron(e.target.value)} />
+              <input className="input" placeholder={t.meaning} value={cardMeaning} onChange={(e) => setCardMeaning(e.target.value)} />
+              <input className="input" placeholder={t.example} value={cardExample} onChange={(e) => setCardExample(e.target.value)} />
+              <input className="input" placeholder={t.exampleMeaning} value={cardExampleMeaning} onChange={(e) => setCardExampleMeaning(e.target.value)} />
+              <button type="button" className="primary-btn wide big" disabled={!cardFront.trim() || decks.length === 0 || savingCard}
+                onClick={() => void addCard()}>＋ {t.newCard}</button>
+              <button type="button" className="ghost-btn wide" onClick={() => setShowNewCard(false)}>{t.cancel}</button>
             </div>
           )}
 
@@ -603,6 +678,7 @@ export default function Page() {
               {renameValue === null ? (
                 <div className="row">
                   <button type="button" className="ghost-btn" onClick={() => downloadDeckCsv(currentDeck)}>⤓ CSV</button>
+                  <button type="button" className="ghost-btn" onClick={() => downloadDeckJson(currentDeck)}>⤓ {t.deckExport}</button>
                   <button type="button" className="ghost-btn" onClick={() => setRenameValue(currentDeck.name)}>{t.rename}</button>
                   <button type="button" className="danger-btn" onClick={() => void deleteDeck(currentDeck)}>{t.deleteDeck}</button>
                 </div>
