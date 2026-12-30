@@ -1182,9 +1182,10 @@ export default function CalendarPage() {
     return () => unsubscribe();
   }, [user]);
 
-  // Anki本体の学習記録（studyRecords）をリアルタイム購読し、カレンダーへ自動反映する
+  // Anki本体の学習記録（users/{uid}/studyRecords）をリアルタイム購読し、カレンダーへ自動反映する
   useEffect(() => {
-    const recordsRef = collection(db, "studyRecords");
+    if (!user) { setAnkiRecords([]); return; }
+    const recordsRef = collection(db, "users", user.uid, "studyRecords");
     const unsubscribe = onSnapshot(
       recordsRef,
       (snapshot) => {
@@ -1207,7 +1208,7 @@ export default function CalendarPage() {
       }
     );
     return () => unsubscribe();
-  }, []);
+  }, [user]);
 
   // 学習計画と今日の手動完了を localStorage から読む（計画ページと同じキー）
   useEffect(() => {
