@@ -1,4698 +1,1635 @@
 "use client";
 
-import { useEffect, useRef, useState, type ChangeEvent } from "react";
+// Muse単語アプリ（個人用「単語暗記」）と同じ見た目・機能に書き換えた単語学習ホーム。
+// Firestoreの既存データ形式（decks / folders / studyRecords）はそのまま使う。
+
+import { useEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
 import { onAuthStateChanged, type User } from "firebase/auth";
 import { useLanguage } from "@/app/component/AppLanguage";
-
 import { auth, db } from "@/lib/firebase";
-import {
-  collection,
-  deleteDoc,
-  doc,
-  getDocs,
-  getDoc,
-    setDoc,
-  runTransaction,
-} from "firebase/firestore";
+import { collection, deleteDoc, doc, getDocs, setDoc, writeBatch } from "firebase/firestore";
 
-type Folder = {
-  id: string;
-  name: string;
-  order?: number;
-};
-
-type LearningStatus =
-  | "weak"
-  | "vague"
-  | "learned"
-  | "perfect"
-  | "unlearned";
-
-
-const themeUnlocks = [
-  { level: 1, color: "#718675", name: "セージグリーン" },
-  { level: 2, color: "#5B7DA3", name: "そらいろブルー" },
-  { level: 3, color: "#B0714F", name: "テラコッタ" },
-  { level: 5, color: "#7A6BA5", name: "ゆうぐれパープル" },
-  { level: 8, color: "#C29A3B", name: "はちみつゴールド" },
-  { level: 12, color: "#8C4A5E", name: "ボルドー" },
-  { level: 20, color: "#44546A", name: "よるそらネイビー" },
-] as const;
-
-const levelTitles = [
-  { level: 1, title: "ことばの旅人" },
-  { level: 2, title: "ことばの探検家" },
-  { level: 3, title: "ことばの収集家" },
-  { level: 5, title: "ことばの語り部" },
-  { level: 8, title: "ことばの錬金術師" },
-  { level: 12, title: "ことばの賢者" },
-  { level: 20, title: "ことばの達人" },
-  { level: 30, title: "ことばの伝説" },
-] as const;
-
-function learnerTitle(level: number): string {
-  let title: string = levelTitles[0].title;
-  for (const item of levelTitles) {
-    if (level >= item.level) title = item.title;
-  }
-  return title;
-}
-
-// 今日のひと塗り：コスメのシェード名風ごほうびプール（24色）
-const shadePool = [
-  { id: "sakuranbo", name: "朝のさくらんぼ", color: "#D94F5C", phrase: "今天也要闪闪发光。", phraseJa: "今日もキラキラ輝こう（中国語）" },
-  { id: "terracotta", name: "夕焼けテラコッタ", color: "#C96F4A", phrase: "Poco a poco, se llega lejos.", phraseJa: "少しずつ、遠くまで行ける（スペイン語）" },
-  { id: "plum", name: "真夜中のプラム", color: "#6E3B5C", phrase: "Un petit pas chaque jour.", phraseJa: "毎日小さな一歩を（フランス語）" },
-  { id: "honey-milk", name: "蜂蜜ミルク", color: "#E3B959", phrase: "Gut Ding will Weile haben.", phraseJa: "いいものには時間がかかる（ドイツ語）" },
-  { id: "mint", name: "雨上がりのミント", color: "#7FBFA5", phrase: "Chi va piano, va sano e va lontano.", phraseJa: "ゆっくり行く人は、健やかに遠くまで行く（イタリア語）" },
-  { id: "pearl", name: "初雪のパール", color: "#EDEAE4", phrase: "오늘도 수고했어.", phraseJa: "今日もお疲れさま（韓国語）" },
-  { id: "rose-tea", name: "ローズティー", color: "#C98A94", phrase: "Small steps every day.", phraseJa: "毎日小さな一歩を（英語）" },
-  { id: "soda", name: "青空ソーダ", color: "#6FA8C9", phrase: "慢慢来，比较快。", phraseJa: "ゆっくり来よう、その方が速い（中国語）" },
-  { id: "sakura-milk", name: "さくらミルク", color: "#F2C4CE", phrase: "Hoy es un buen día para empezar.", phraseJa: "今日は始めるのにいい日（スペイン語）" },
-  { id: "caramel", name: "焼きたてキャラメル", color: "#B97F3F", phrase: "C'est en forgeant qu'on devient forgeron.", phraseJa: "習うより慣れよ（フランス語）" },
-  { id: "yomogi", name: "森のよもぎ", color: "#7A8B4F", phrase: "Übung macht den Meister.", phraseJa: "練習が名人を作る（ドイツ語）" },
-  { id: "lavender", name: "星屑ラベンダー", color: "#9B8EC4", phrase: "Goccia a goccia si fa il mare.", phraseJa: "一滴ずつ集まって海になる（イタリア語）" },
-  { id: "peach", name: "ピーチシャーベット", color: "#F4A988", phrase: "천천히 해도 괜찮아.", phraseJa: "ゆっくりでも大丈夫（韓国語）" },
-  { id: "navy", name: "深海ネイビー", color: "#3E5C76", phrase: "One word at a time.", phraseJa: "一度にひとつの言葉を（英語）" },
-  { id: "jam", name: "いちごジャム", color: "#B83A4B", phrase: "每天进步一点点。", phraseJa: "毎日少しずつ進歩する（中国語）" },
-  { id: "lemon", name: "レモンスカッシュ", color: "#E8D44D", phrase: "Sin prisa, pero sin pausa.", phraseJa: "急がずに、でも止まらずに（スペイン語）" },
-  { id: "sumire", name: "すみれシロップ", color: "#7C6AAE", phrase: "Petit à petit, l'oiseau fait son nid.", phraseJa: "少しずつ、鳥は巣を作る（フランス語）" },
-  { id: "matcha", name: "抹茶ラテ", color: "#A9BC8E", phrase: "Jeder Tag ist ein neuer Anfang.", phraseJa: "毎日が新しい始まり（ドイツ語）" },
-  { id: "coral", name: "夕凪コーラル", color: "#F08A6B", phrase: "Il meglio deve ancora venire.", phraseJa: "一番いいことはこれからやって来る（イタリア語）" },
-  { id: "cafe", name: "黒糖カフェオレ", color: "#8A6A52", phrase: "조금씩, 꾸준히.", phraseJa: "少しずつ、着実に（韓国語）" },
-  { id: "berry", name: "月夜のベリー", color: "#5C4A72", phrase: "A little shine goes a long way.", phraseJa: "小さな輝きが遠くまで届く（英語）" },
-  { id: "momo", name: "白桃ムース", color: "#F6D9C8", phrase: "今天的努力，明天的礼物。", phraseJa: "今日の努力は、明日の贈り物（中国語）" },
-  { id: "kinmokusei", name: "金木犀ハニー", color: "#DFA32E", phrase: "Quien persevera, alcanza.", phraseJa: "粘り強く続ける人が手に入れる（スペイン語）" },
-  { id: "asatsuyu", name: "透明な朝露", color: "#BFE3DD", phrase: "Le soleil brille pour tout le monde.", phraseJa: "太陽はみんなのために輝く（フランス語）" },
-] as const;
-
-type ShadeEntry = { id: string; date: string };
-
-// アバターの着せ替え：レベルで解放されるアクセサリー
-const accessoryUnlocks = [
-  { level: 1, emoji: "🌸", name: "さくらの花びら" },
-  { level: 2, emoji: "⭐", name: "ほしのチャーム" },
-  { level: 3, emoji: "🎀", name: "リボン" },
-  { level: 5, emoji: "🍓", name: "いちご" },
-  { level: 8, emoji: "👑", name: "小さな王冠" },
-  { level: 12, emoji: "💎", name: "宝石" },
-  { level: 20, emoji: "🦋", name: "ちょうちょ" },
-] as const;
-
-function localTodayString(): string {
-  const now = new Date();
-  return [
-    now.getFullYear(),
-    String(now.getMonth() + 1).padStart(2, "0"),
-    String(now.getDate()).padStart(2, "0"),
-  ].join("-");
-}
-
+type Folder = { id: string; name: string; order?: number };
+type LearningStatus = "weak" | "vague" | "learned" | "perfect" | "unlearned";
 type Card = {
-  id: string;
-  front: string;
-  pinyin: string;
-  japanese: string;
-  example: string;
-  exampleJapanese: string;
-  reviewCount?: number;
-  correctCount?: number;
-  incorrectCount?: number;
-  normalIncorrectCount?: number;
-  quickIncorrectCount?: number;
-  correctStreak?: number;
-  lastReviewedAt?: number;
-  lastResult?: "correct" | "incorrect";
-  learningStatus?: LearningStatus;
+  id: string; front: string; pinyin: string; japanese: string;
+  example: string; exampleJapanese: string;
+  reviewCount?: number; correctCount?: number; incorrectCount?: number;
+  normalIncorrectCount?: number; quickIncorrectCount?: number;
+  correctStreak?: number; lastReviewedAt?: number;
+  lastResult?: "correct" | "incorrect"; learningStatus?: LearningStatus;
   nextReviewAt?: number | null;
 };
-
 type Deck = {
-  name: string;
-  language: string;
-  cards: Card[];
-  folderId: string | null;
-  coverImageUrl?: string;
-  order?: number;
+  name: string; language: string; cards: Card[];
+  folderId: string | null; coverImageUrl?: string; order?: number;
 };
-
-type DuplicateCardGroup = {
-  key: string;
-  items: {
-    deckName: string;
-    card: Card;
-  }[];
-};
-
 type StudyRecord = {
-  id: string;
-  date: string;
-  time?: string;
-  startedAt?: number;
-  deckName: string;
-  answered: number;
-  correct: number;
-  incorrect: number;
-  duration: number;
-  analyticsMode?: "normal" | "quick";
-  analyticsScope?: "all" | "mistakes" | "other";
-  activeAnswerSeconds?: number;
+  id: string; date: string; time?: string; startedAt?: number;
+  deckName: string; answered: number; correct: number; incorrect: number;
+  duration: number; analyticsMode?: "normal" | "quick";
+  analyticsScope?: "all" | "mistakes" | "other"; activeAnswerSeconds?: number;
 };
+type ImportWord = {
+  word?: string; front?: string; pronunciation?: string; pinyin?: string;
+  meaning?: string; japanese?: string; example?: string;
+  exampleMeaning?: string; exampleJapanese?: string;
+  reviews?: number; reviewCount?: number; correctCount?: number;
+  wrongCount?: number; incorrectCount?: number;
+  lastRating?: string | null; learningStatus?: string;
+  dueAt?: number | string | null; nextReviewAt?: number | null;
+  lastReviewedAt?: number; collocation?: string; register?: string;
+  americanSpelling?: string;
+};
+type ImportDeck = {
+  name: string; language?: string; languageCode?: string;
+  folderId?: string | null; coverImageUrl?: string; words: ImportWord[];
+};
+type ReplacePlan = { decks: Deck[]; sourceDecks: number; sourceWords: number; renamed: string[]; split: string[]; skipped: string[]; emptySkipped: number };
+type BackupData = { decks: Deck[]; folders: Folder[]; studyRecords: StudyRecord[]; settings: Record<string, string>; version: number };
+type Mode = "50" | "unlimited" | "round" | "weak";
+type Format = "choice" | "card" | "audio";
+type View = "home" | "deck" | "study" | "result";
 
-const languageOptions = [
-  ["en-US", "英語"],
-  ["zh-CN", "中国語（簡体字）"],
-  ["zh-TW", "中国語（繁体字）"],
-  ["de-DE", "ドイツ語"],
-  ["es-ES", "スペイン語"],
-  ["it-IT", "イタリア語"],
-  ["ja-JP", "日本語"],
-  ["ko-KR", "韓国語"],
-  ["nl-NL", "オランダ語"],
-  ["da-DK", "デンマーク語"],
-  ["fr-FR", "フランス語"],
-  ["pt-PT", "ポルトガル語（ヨーロッパ）"],
-  ["pt-BR", "ポルトガル語（ブラジル）"],
-  ["vi-VN", "ベトナム語"],
-  ["sv-SE", "スウェーデン語"],
-  ["nb-NO", "ノルウェー語"],
-  ["id-ID", "インドネシア語"],
-  ["tr-TR", "トルコ語"],
-  ["pl-PL", "ポーランド語"],
-  ["ru-RU", "ロシア語"],
-  ["el-GR", "ギリシャ語"],
-  ["th-TH", "タイ語"],
-  ["cs-CZ", "チェコ語"],
-  ["ro-RO", "ルーマニア語"],
-  ["hi-IN", "ヒンディー語"],
-  ["ar-SA", "アラビア語"],
+const languageOptions: [string, string][] = [
+  ["en-US", "英語"], ["zh-CN", "中国語（簡体字）"], ["zh-TW", "中国語（繁体字）"],
+  ["de-DE", "ドイツ語"], ["es-ES", "スペイン語"], ["it-IT", "イタリア語"],
+  ["ja-JP", "日本語"], ["ko-KR", "韓国語"], ["nl-NL", "オランダ語"],
+  ["da-DK", "デンマーク語"], ["fr-FR", "フランス語"],
+  ["pt-PT", "ポルトガル語（ヨーロッパ）"], ["pt-BR", "ポルトガル語（ブラジル）"],
+  ["vi-VN", "ベトナム語"], ["sv-SE", "スウェーデン語"], ["nb-NO", "ノルウェー語"],
+  ["id-ID", "インドネシア語"], ["tr-TR", "トルコ語"], ["pl-PL", "ポーランド語"],
+  ["ru-RU", "ロシア語"], ["el-GR", "ギリシャ語"], ["th-TH", "タイ語"],
+  ["cs-CZ", "チェコ語"], ["ro-RO", "ルーマニア語"], ["hi-IN", "ヒンディー語"],
+  ["ar-SA", "アラビア語"], ["is-IS", "アイスランド語"], ["ca-ES", "カタルーニャ語"],
+  ["la", "ラテン語"],
 ];
+const languageLabelJa = (code: string) =>
+  languageOptions.find(([c]) => c === code)?.[1] ?? code;
 
-const statusOptions: {
-  value: LearningStatus;
-  label: string;
-  days: number;
-  background: string;
-  border: string;
-  color: string;
-}[] = [
-  {
-    value: "weak",
-    label: "苦手",
-    days: 1,
-    background: "#FDF2F2",
-    border: "#E8B4B4",
-    color: "#A93226",
-  },
-  {
-    value: "vague",
-    label: "うろ覚え",
-    days: 3,
-    background: "#FEF9E7",
-    border: "#F2D675",
-    color: "#806600",
-  },
-  {
-    value: "learned",
-    label: "覚えた",
-    days: 5,
-    background: "#E8F8F0",
-    border: "#A9DFBF",
-    color: "#196F3D",
-  },
-  {
-    value: "perfect",
-    label: "完璧",
-    days: 7,
-    background: "#EBF5FB",
-    border: "#AED6F1",
-    color: "#1B4F72",
-  },
-];
+// ---- UI文言（12言語） ----
+const L = {
+  ja: { settings:"設定", record:"学習記録", today:"今日", cardsUnit:"枚", streak:"連続", daysUnit:"日", accuracy:"正答率", wordDecks:"単語デッキ", all:"全", decksUnit:"デッキ", total:"合計", wordsUnit:"語", newDeck:"新しいデッキ", jsonDownload:"全デッキJSONダウンロード", addLanguage:"言語を追加", reorder:"並べ替え", done:"完了", studiedToday:"今日学習済み", notStudied:"未学習", memorization:"暗記率", review:"復習", newCards:"新規", learned:"覚えた", mistakeWait:"間違い復習待ち", remaining:"残り", untilFinish:"終了まで", approx:"約", provisional:"暫定", back:"戻る", sec50:"50秒", unlimited:"無制限", round:"一周", weakRetry:"苦手だけ再挑戦", choice4:"4択", cardFormat:"暗記カード", audioOnly:"音から", tapReveal:"タップして答えを見る", knew:"覚えてた", didntKnow:"覚えてない", quit:"やめる", correct:"正解", incorrect:"不正解", result:"学習完了", studyTime:"学習時間", xpGained:"獲得XP", level:"レベル", home:"ホーム", again:"もう一度", csvImport:"CSVをまとめて取り込む", destination:"取り込み先", newDeckPerFile:"新しいデッキを作る（ファイルごと）", deckLanguage:"取り込むデッキの言語", chooseCsv:"CSVファイルを選ぶ（複数可）", doImport:"一括で取り込む", replaceTitle:"単語を全部置き換え（JSON）", backup:"① 現在のバックアップを保存", chooseJson:"② JSONファイルを選ぶ", executeReplace:"置き換えを実行", confirmCheck:"内容を確認しました", tagline:"単語学習が死ぬほど嫌いな10言語学習者が作ったアプリ", loading:"読み込み中…", loginNeeded:"ログインするとデッキが表示されます", rename:"名前変更", deleteDeck:"デッキを削除", create:"作成", cancel:"キャンセル", deckName:"デッキ名", noDecks:"まだデッキがありません", noWeak:"苦手な単語はまだありません", search:"デッキを検索", listen:"聞く", nextBlock:"次はここ", weakWords:"苦手単語", dataManage:"データ管理", jsonAddTitle:"JSONを追加取り込み", dupPolicy:"同じ名前のデッキ", dupRename:"言語名を付けて改名", dupSkip:"スキップ", executeAdd:"追加する", csvExportDeck:"このデッキをCSVで保存", csvExportAll:"全デッキCSV保存", fullBackupBtn:"完全バックアップを保存", restoreTitle:"バックアップから復元", chooseBackupFile:"バックアップファイルを選ぶ", executeRestore:"復元する", lastBackup:"最後のバックアップ", noBackupYet:"まだバックアップしていません", autoBackupStep:"① 現在の完全バックアップを自動保存", recordsUnit:"件の記録", skipped:"スキップ", errInvalidJson:"JSONとして読めません", errBadFormat:"形式が違います", errNoValidDecks:"有効なデッキがありません", errBadVersion:"対応していないバージョンです", partialError:"途中で失敗しました。もう一度押すと続きから再試行できます", retryBtn:"再試行", emptySkipped:"空デッキを除外" , support:"応援・サポート" },
+  en: { settings:"Settings", record:"Study record", today:"Today", cardsUnit:" cards", streak:"Streak", daysUnit:" days", accuracy:"Accuracy", wordDecks:"Word decks", all:"", decksUnit:" decks", total:"Total", wordsUnit:" words", newDeck:"New deck", jsonDownload:"Download all decks (JSON)", addLanguage:"Add language", reorder:"Reorder", done:"Done", studiedToday:"Studied today", notStudied:"Not studied", memorization:"Memorized", review:"Review", newCards:"New", learned:"Learned", mistakeWait:"Mistakes waiting", remaining:"Remaining", untilFinish:"to finish", approx:"~", provisional:"estimate", back:"Back", sec50:"50 sec", unlimited:"Unlimited", round:"One round", weakRetry:"Weak only", choice4:"4 choices", cardFormat:"Flashcard", audioOnly:"Audio only", tapReveal:"Tap to reveal", knew:"I knew it", didntKnow:"I didn't", quit:"Quit", correct:"Correct", incorrect:"Incorrect", result:"Session complete", studyTime:"Study time", xpGained:"XP earned", level:"Level", home:"Home", again:"Again", csvImport:"Import CSV files", destination:"Destination", newDeckPerFile:"New deck per file", deckLanguage:"Deck language", chooseCsv:"Choose CSV files", doImport:"Import all", replaceTitle:"Replace all words (JSON)", backup:"1. Save current backup", chooseJson:"2. Choose JSON file", executeReplace:"Replace", confirmCheck:"I checked the contents", tagline:"Made by a 10-language learner who absolutely hates memorizing words", loading:"Loading…", loginNeeded:"Log in to see your decks", rename:"Rename", deleteDeck:"Delete deck", create:"Create", cancel:"Cancel", deckName:"Deck name", noDecks:"No decks yet", noWeak:"No weak words yet", search:"Search decks", listen:"Listen", nextBlock:"Next", weakWords:"Weak words", dataManage:"Data", jsonAddTitle:"Add decks from JSON", dupPolicy:"Same-name decks", dupRename:"Rename with language", dupSkip:"Skip", executeAdd:"Add", csvExportDeck:"Save this deck as CSV", csvExportAll:"Save all decks as CSV", fullBackupBtn:"Save full backup", restoreTitle:"Restore from backup", chooseBackupFile:"Choose backup file", executeRestore:"Restore", lastBackup:"Last backup", noBackupYet:"No backup yet", autoBackupStep:"1. Auto-save current full backup", recordsUnit:" records", skipped:"Skipped", errInvalidJson:"Not valid JSON", errBadFormat:"Wrong format", errNoValidDecks:"No valid decks", errBadVersion:"Unsupported version", partialError:"Failed partway. Press again to retry.", retryBtn:"Retry", emptySkipped:"empty decks excluded" , support:"Support" },
+  "zh-CN": { settings:"设置", record:"学习记录", today:"今日", cardsUnit:"张", streak:"连续", daysUnit:"天", accuracy:"正确率", wordDecks:"单词牌组", all:"共", decksUnit:"个牌组", total:"合计", wordsUnit:"词", newDeck:"新建牌组", jsonDownload:"下载全部牌组JSON", addLanguage:"添加语言", reorder:"排序", done:"完成", studiedToday:"今日已学", notStudied:"未学习", memorization:"记忆率", review:"复习", newCards:"新词", learned:"已记住", mistakeWait:"错词待复习", remaining:"剩余", untilFinish:"预计完成", approx:"约", provisional:"暂定", back:"返回", sec50:"50秒", unlimited:"无限制", round:"一轮", weakRetry:"只练弱项", choice4:"四选一", cardFormat:"记忆卡片", audioOnly:"听音", tapReveal:"点击查看答案", knew:"记住了", didntKnow:"没记住", quit:"退出", correct:"答对", incorrect:"答错", result:"学习完成", studyTime:"学习时间", xpGained:"获得XP", level:"等级", home:"首页", again:"再来一次", csvImport:"批量导入CSV", destination:"导入目标", newDeckPerFile:"新建牌组（每个文件一个）", deckLanguage:"牌组语言", chooseCsv:"选择CSV文件（可多选）", doImport:"批量导入", replaceTitle:"全部替换单词（JSON）", backup:"① 保存当前备份", chooseJson:"② 选择JSON文件", executeReplace:"执行替换", confirmCheck:"已确认内容", tagline:"由一位极其讨厌背单词的10语言学习者制作", loading:"加载中…", loginNeeded:"登录后显示牌组", rename:"重命名", deleteDeck:"删除牌组", create:"创建", cancel:"取消", deckName:"牌组名称", noDecks:"还没有牌组", noWeak:"还没有弱项单词", search:"搜索牌组", listen:"听", nextBlock:"下一个", weakWords:"弱项单词", dataManage:"数据管理", jsonAddTitle:"从JSON添加牌组", dupPolicy:"同名牌组", dupRename:"加上语言名改名", dupSkip:"跳过", executeAdd:"添加", csvExportDeck:"将此牌组保存为CSV", csvExportAll:"全部牌组保存为CSV", fullBackupBtn:"保存完整备份", restoreTitle:"从备份恢复", chooseBackupFile:"选择备份文件", executeRestore:"恢复", lastBackup:"上次备份", noBackupYet:"尚未备份", autoBackupStep:"① 自动保存当前完整备份", recordsUnit:"条记录", skipped:"跳过", errInvalidJson:"无法读取JSON", errBadFormat:"格式不正确", errNoValidDecks:"没有有效的牌组", errBadVersion:"不支持的版本", partialError:"中途失败。再按一次可重试。", retryBtn:"重试", emptySkipped:"已排除空牌组" , support:"支持" },
+  "zh-TW": { settings:"設定", record:"學習紀錄", today:"今日", cardsUnit:"張", streak:"連續", daysUnit:"天", accuracy:"答對率", wordDecks:"單字牌組", all:"共", decksUnit:"個牌組", total:"合計", wordsUnit:"詞", newDeck:"新增牌組", jsonDownload:"下載全部牌組JSON", addLanguage:"新增語言", reorder:"排序", done:"完成", studiedToday:"今日已學", notStudied:"未學習", memorization:"記憶率", review:"複習", newCards:"新詞", learned:"已記住", mistakeWait:"錯詞待複習", remaining:"剩餘", untilFinish:"預計完成", approx:"約", provisional:"暫定", back:"返回", sec50:"50秒", unlimited:"無限制", round:"一輪", weakRetry:"只練弱項", choice4:"四選一", cardFormat:"記憶卡片", audioOnly:"聽音", tapReveal:"點擊查看答案", knew:"記住了", didntKnow:"沒記住", quit:"離開", correct:"答對", incorrect:"答錯", result:"學習完成", studyTime:"學習時間", xpGained:"獲得XP", level:"等級", home:"首頁", again:"再來一次", csvImport:"批次匯入CSV", destination:"匯入目標", newDeckPerFile:"新增牌組（每個檔案一個）", deckLanguage:"牌組語言", chooseCsv:"選擇CSV檔案（可多選）", doImport:"批次匯入", replaceTitle:"全部替換單字（JSON）", backup:"① 儲存目前備份", chooseJson:"② 選擇JSON檔案", executeReplace:"執行替換", confirmCheck:"已確認內容", tagline:"由一位極其討厭背單字的10語言學習者製作", loading:"載入中…", loginNeeded:"登入後顯示牌組", rename:"重新命名", deleteDeck:"刪除牌組", create:"建立", cancel:"取消", deckName:"牌組名稱", noDecks:"還沒有牌組", noWeak:"還沒有弱項單字", search:"搜尋牌組", listen:"聽", nextBlock:"下一個", weakWords:"弱項單字", dataManage:"資料管理", jsonAddTitle:"從JSON新增牌組", dupPolicy:"同名牌組", dupRename:"加上語言名改名", dupSkip:"略過", executeAdd:"新增", csvExportDeck:"將此牌組儲存為CSV", csvExportAll:"全部牌組儲存為CSV", fullBackupBtn:"儲存完整備份", restoreTitle:"從備份還原", chooseBackupFile:"選擇備份檔案", executeRestore:"還原", lastBackup:"上次備份", noBackupYet:"尚未備份", autoBackupStep:"① 自動儲存目前完整備份", recordsUnit:"筆紀錄", skipped:"略過", errInvalidJson:"無法讀取JSON", errBadFormat:"格式不正確", errNoValidDecks:"沒有有效的牌組", errBadVersion:"不支援的版本", partialError:"中途失敗。再按一次可重試。", retryBtn:"重試", emptySkipped:"已排除空牌組" , support:"支持" },
+  ko: { settings:"설정", record:"학습 기록", today:"오늘", cardsUnit:"장", streak:"연속", daysUnit:"일", accuracy:"정답률", wordDecks:"단어 덱", all:"전체", decksUnit:"덱", total:"합계", wordsUnit:"단어", newDeck:"새 덱", jsonDownload:"전체 덱 JSON 다운로드", addLanguage:"언어 추가", reorder:"순서 변경", done:"완료", studiedToday:"오늘 학습함", notStudied:"미학습", memorization:"암기율", review:"복습", newCards:"신규", learned:"외움", mistakeWait:"오답 복습 대기", remaining:"남음", untilFinish:"종료까지", approx:"약", provisional:"잠정", back:"뒤로", sec50:"50초", unlimited:"무제한", round:"한 바퀴", weakRetry:"약한 것만 재도전", choice4:"4지선다", cardFormat:"암기 카드", audioOnly:"소리로", tapReveal:"탭해서 답 보기", knew:"알고 있었음", didntKnow:"몰랐음", quit:"그만하기", correct:"정답", incorrect:"오답", result:"학습 완료", studyTime:"학습 시간", xpGained:"획득 XP", level:"레벨", home:"홈", again:"다시 하기", csvImport:"CSV 한꺼번에 가져오기", destination:"가져올 위치", newDeckPerFile:"새 덱 만들기 (파일별)", deckLanguage:"덱 언어", chooseCsv:"CSV 파일 선택 (복수 가능)", doImport:"한꺼번에 가져오기", replaceTitle:"단어 전체 교체 (JSON)", backup:"① 현재 백업 저장", chooseJson:"② JSON 파일 선택", executeReplace:"교체 실행", confirmCheck:"내용을 확인했습니다", tagline:"단어 암기를 죽도록 싫어하는 10개 언어 학습자가 만든 앱", loading:"불러오는 중…", loginNeeded:"로그인하면 덱이 표시됩니다", rename:"이름 변경", deleteDeck:"덱 삭제", create:"만들기", cancel:"취소", deckName:"덱 이름", noDecks:"아직 덱이 없습니다", noWeak:"약한 단어가 아직 없습니다", search:"덱 검색", listen:"듣기", nextBlock:"다음은 여기", weakWords:"약한 단어", dataManage:"데이터 관리", jsonAddTitle:"JSON에서 덱 추가", dupPolicy:"같은 이름의 덱", dupRename:"언어명을 붙여 이름 변경", dupSkip:"건너뛰기", executeAdd:"추가", csvExportDeck:"이 덱을 CSV로 저장", csvExportAll:"전체 덱 CSV 저장", fullBackupBtn:"전체 백업 저장", restoreTitle:"백업에서 복원", chooseBackupFile:"백업 파일 선택", executeRestore:"복원", lastBackup:"마지막 백업", noBackupYet:"아직 백업하지 않았습니다", autoBackupStep:"① 현재 전체 백업 자동 저장", recordsUnit:"건의 기록", skipped:"건너뜀", errInvalidJson:"JSON을 읽을 수 없습니다", errBadFormat:"형식이 다릅니다", errNoValidDecks:"유효한 덱이 없습니다", errBadVersion:"지원하지 않는 버전입니다", partialError:"중간에 실패했습니다. 다시 누르면 재시도합니다.", retryBtn:"재시도", emptySkipped:"빈 덱 제외" , support:"응원" },
+  es: { settings:"Ajustes", record:"Registro de estudio", today:"Hoy", cardsUnit:" tarjetas", streak:"Racha", daysUnit:" días", accuracy:"Aciertos", wordDecks:"Mazos de palabras", all:"", decksUnit:" mazos", total:"Total", wordsUnit:" palabras", newDeck:"Nuevo mazo", jsonDownload:"Descargar todos los mazos (JSON)", addLanguage:"Añadir idioma", reorder:"Reordenar", done:"Listo", studiedToday:"Estudiado hoy", notStudied:"Sin estudiar", memorization:"Memorizado", review:"Repaso", newCards:"Nuevas", learned:"Aprendidas", mistakeWait:"Errores en espera", remaining:"Restan", untilFinish:"para terminar", approx:"~", provisional:"estimado", back:"Volver", sec50:"50 s", unlimited:"Sin límite", round:"Una vuelta", weakRetry:"Solo débiles", choice4:"4 opciones", cardFormat:"Tarjeta", audioOnly:"Solo audio", tapReveal:"Toca para ver la respuesta", knew:"La sabía", didntKnow:"No la sabía", quit:"Salir", correct:"Correcto", incorrect:"Incorrecto", result:"Sesión completada", studyTime:"Tiempo de estudio", xpGained:"XP ganado", level:"Nivel", home:"Inicio", again:"Otra vez", csvImport:"Importar CSV", destination:"Destino", newDeckPerFile:"Nuevo mazo por archivo", deckLanguage:"Idioma del mazo", chooseCsv:"Elegir archivos CSV", doImport:"Importar todo", replaceTitle:"Reemplazar todas las palabras (JSON)", backup:"1. Guardar copia actual", chooseJson:"2. Elegir archivo JSON", executeReplace:"Reemplazar", confirmCheck:"He revisado el contenido", tagline:"Hecha por una estudiante de 10 idiomas que odia memorizar palabras", loading:"Cargando…", loginNeeded:"Inicia sesión para ver tus mazos", rename:"Renombrar", deleteDeck:"Eliminar mazo", create:"Crear", cancel:"Cancelar", deckName:"Nombre del mazo", noDecks:"Aún no hay mazos", noWeak:"Aún no hay palabras débiles", search:"Buscar mazos", listen:"Escuchar", nextBlock:"Siguiente", weakWords:"Palabras débiles", dataManage:"Datos", jsonAddTitle:"Añadir mazos desde JSON", dupPolicy:"Mazos con el mismo nombre", dupRename:"Renombrar con el idioma", dupSkip:"Omitir", executeAdd:"Añadir", csvExportDeck:"Guardar este mazo como CSV", csvExportAll:"Guardar todos como CSV", fullBackupBtn:"Guardar copia completa", restoreTitle:"Restaurar desde copia", chooseBackupFile:"Elegir archivo de copia", executeRestore:"Restaurar", lastBackup:"Última copia", noBackupYet:"Aún sin copia", autoBackupStep:"1. Guardar copia completa actual", recordsUnit:" registros", skipped:"Omitidos", errInvalidJson:"JSON no válido", errBadFormat:"Formato incorrecto", errNoValidDecks:"Sin mazos válidos", errBadVersion:"Versión no compatible", partialError:"Falló a mitad. Pulsa otra vez para reintentar.", retryBtn:"Reintentar", emptySkipped:"mazos vacíos excluidos" , support:"Apoyo" },
+  fr: { settings:"Réglages", record:"Historique d'étude", today:"Aujourd'hui", cardsUnit:" cartes", streak:"Série", daysUnit:" jours", accuracy:"Réussite", wordDecks:"Paquets de mots", all:"", decksUnit:" paquets", total:"Total", wordsUnit:" mots", newDeck:"Nouveau paquet", jsonDownload:"Télécharger tous les paquets (JSON)", addLanguage:"Ajouter une langue", reorder:"Réordonner", done:"Terminé", studiedToday:"Étudié aujourd'hui", notStudied:"Non étudié", memorization:"Mémorisé", review:"Révision", newCards:"Nouveaux", learned:"Appris", mistakeWait:"Erreurs en attente", remaining:"Restant", untilFinish:"pour terminer", approx:"~", provisional:"estimation", back:"Retour", sec50:"50 s", unlimited:"Illimité", round:"Un tour", weakRetry:"Points faibles", choice4:"4 choix", cardFormat:"Carte", audioOnly:"Audio seul", tapReveal:"Toucher pour voir la réponse", knew:"Je savais", didntKnow:"Je ne savais pas", quit:"Quitter", correct:"Correct", incorrect:"Incorrect", result:"Session terminée", studyTime:"Temps d'étude", xpGained:"XP gagné", level:"Niveau", home:"Accueil", again:"Encore", csvImport:"Importer des CSV", destination:"Destination", newDeckPerFile:"Nouveau paquet par fichier", deckLanguage:"Langue du paquet", chooseCsv:"Choisir des fichiers CSV", doImport:"Tout importer", replaceTitle:"Remplacer tous les mots (JSON)", backup:"1. Enregistrer la sauvegarde actuelle", chooseJson:"2. Choisir le fichier JSON", executeReplace:"Remplacer", confirmCheck:"J'ai vérifié le contenu", tagline:"Créée par une apprenante de 10 langues qui déteste mémoriser les mots", loading:"Chargement…", loginNeeded:"Connectez-vous pour voir vos paquets", rename:"Renommer", deleteDeck:"Supprimer le paquet", create:"Créer", cancel:"Annuler", deckName:"Nom du paquet", noDecks:"Aucun paquet pour le moment", noWeak:"Aucun mot faible pour le moment", search:"Rechercher un paquet", listen:"Écouter", nextBlock:"Suivant", weakWords:"Mots faibles", dataManage:"Données", jsonAddTitle:"Ajouter des paquets (JSON)", dupPolicy:"Paquets de même nom", dupRename:"Renommer avec la langue", dupSkip:"Ignorer", executeAdd:"Ajouter", csvExportDeck:"Enregistrer ce paquet en CSV", csvExportAll:"Tout enregistrer en CSV", fullBackupBtn:"Sauvegarde complète", restoreTitle:"Restaurer une sauvegarde", chooseBackupFile:"Choisir le fichier", executeRestore:"Restaurer", lastBackup:"Dernière sauvegarde", noBackupYet:"Aucune sauvegarde", autoBackupStep:"1. Sauvegarde complète automatique", recordsUnit:" enregistrements", skipped:"Ignorés", errInvalidJson:"JSON illisible", errBadFormat:"Format incorrect", errNoValidDecks:"Aucun paquet valide", errBadVersion:"Version non prise en charge", partialError:"Échec en cours. Appuyez pour réessayer.", retryBtn:"Réessayer", emptySkipped:"paquets vides exclus" , support:"Soutien" },
+  de: { settings:"Einstellungen", record:"Lernverlauf", today:"Heute", cardsUnit:" Karten", streak:"Serie", daysUnit:" Tage", accuracy:"Trefferquote", wordDecks:"Wortdecks", all:"", decksUnit:" Decks", total:"Gesamt", wordsUnit:" Wörter", newDeck:"Neues Deck", jsonDownload:"Alle Decks herunterladen (JSON)", addLanguage:"Sprache hinzufügen", reorder:"Sortieren", done:"Fertig", studiedToday:"Heute gelernt", notStudied:"Nicht gelernt", memorization:"Gemerkt", review:"Wiederholung", newCards:"Neu", learned:"Gelernt", mistakeWait:"Fehler wartend", remaining:"Übrig", untilFinish:"bis zum Ende", approx:"ca. ", provisional:"vorläufig", back:"Zurück", sec50:"50 Sek.", unlimited:"Unbegrenzt", round:"Eine Runde", weakRetry:"Nur Schwächen", choice4:"4 Auswahl", cardFormat:"Karteikarte", audioOnly:"Nur Audio", tapReveal:"Tippen für die Antwort", knew:"Wusste ich", didntKnow:"Wusste ich nicht", quit:"Beenden", correct:"Richtig", incorrect:"Falsch", result:"Session abgeschlossen", studyTime:"Lernzeit", xpGained:"XP erhalten", level:"Level", home:"Start", again:"Nochmal", csvImport:"CSV importieren", destination:"Ziel", newDeckPerFile:"Neues Deck pro Datei", deckLanguage:"Decksprache", chooseCsv:"CSV-Dateien wählen", doImport:"Alles importieren", replaceTitle:"Alle Wörter ersetzen (JSON)", backup:"1. Aktuelles Backup speichern", chooseJson:"2. JSON-Datei wählen", executeReplace:"Ersetzen", confirmCheck:"Inhalt geprüft", tagline:"Von einer 10-Sprachen-Lernerin, die Vokabeln pauken absolut hasst", loading:"Laden…", loginNeeded:"Melde dich an, um deine Decks zu sehen", rename:"Umbenennen", deleteDeck:"Deck löschen", create:"Erstellen", cancel:"Abbrechen", deckName:"Deckname", noDecks:"Noch keine Decks", noWeak:"Noch keine schwachen Wörter", search:"Decks suchen", listen:"Anhören", nextBlock:"Als Nächstes", weakWords:"Schwache Wörter", dataManage:"Daten", jsonAddTitle:"Decks aus JSON hinzufügen", dupPolicy:"Decks mit gleichem Namen", dupRename:"Mit Sprache umbenennen", dupSkip:"Überspringen", executeAdd:"Hinzufügen", csvExportDeck:"Dieses Deck als CSV speichern", csvExportAll:"Alle Decks als CSV", fullBackupBtn:"Vollständiges Backup speichern", restoreTitle:"Aus Backup wiederherstellen", chooseBackupFile:"Backup-Datei wählen", executeRestore:"Wiederherstellen", lastBackup:"Letztes Backup", noBackupYet:"Noch kein Backup", autoBackupStep:"1. Aktuelles Backup automatisch speichern", recordsUnit:" Einträge", skipped:"Übersprungen", errInvalidJson:"JSON nicht lesbar", errBadFormat:"Falsches Format", errNoValidDecks:"Keine gültigen Decks", errBadVersion:"Nicht unterstützte Version", partialError:"Unterwegs fehlgeschlagen. Erneut drücken zum Wiederholen.", retryBtn:"Erneut versuchen", emptySkipped:"leere Decks ausgeschlossen" , support:"Unterstützung" },
+  it: { settings:"Impostazioni", record:"Registro di studio", today:"Oggi", cardsUnit:" carte", streak:"Serie", daysUnit:" giorni", accuracy:"Risposte corrette", wordDecks:"Mazzi di parole", all:"", decksUnit:" mazzi", total:"Totale", wordsUnit:" parole", newDeck:"Nuovo mazzo", jsonDownload:"Scarica tutti i mazzi (JSON)", addLanguage:"Aggiungi lingua", reorder:"Riordina", done:"Fatto", studiedToday:"Studiato oggi", notStudied:"Non studiato", memorization:"Memorizzato", review:"Ripasso", newCards:"Nuove", learned:"Imparate", mistakeWait:"Errori in attesa", remaining:"Restano", untilFinish:"per finire", approx:"~", provisional:"stima", back:"Indietro", sec50:"50 s", unlimited:"Illimitato", round:"Un giro", weakRetry:"Solo punti deboli", choice4:"4 scelte", cardFormat:"Flashcard", audioOnly:"Solo audio", tapReveal:"Tocca per vedere la risposta", knew:"La sapevo", didntKnow:"Non la sapevo", quit:"Esci", correct:"Corretto", incorrect:"Sbagliato", result:"Sessione completata", studyTime:"Tempo di studio", xpGained:"XP guadagnati", level:"Livello", home:"Home", again:"Ancora", csvImport:"Importa CSV", destination:"Destinazione", newDeckPerFile:"Nuovo mazzo per file", deckLanguage:"Lingua del mazzo", chooseCsv:"Scegli file CSV", doImport:"Importa tutto", replaceTitle:"Sostituisci tutte le parole (JSON)", backup:"1. Salva backup attuale", chooseJson:"2. Scegli file JSON", executeReplace:"Sostituisci", confirmCheck:"Ho controllato il contenuto", tagline:"Creata da una studentessa di 10 lingue che odia memorizzare le parole", loading:"Caricamento…", loginNeeded:"Accedi per vedere i tuoi mazzi", rename:"Rinomina", deleteDeck:"Elimina mazzo", create:"Crea", cancel:"Annulla", deckName:"Nome del mazzo", noDecks:"Ancora nessun mazzo", noWeak:"Ancora nessuna parola debole", search:"Cerca mazzi", listen:"Ascolta", nextBlock:"Prossimo", weakWords:"Parole deboli", dataManage:"Dati", jsonAddTitle:"Aggiungi mazzi da JSON", dupPolicy:"Mazzi con lo stesso nome", dupRename:"Rinomina con la lingua", dupSkip:"Salta", executeAdd:"Aggiungi", csvExportDeck:"Salva questo mazzo come CSV", csvExportAll:"Salva tutti come CSV", fullBackupBtn:"Salva backup completo", restoreTitle:"Ripristina da backup", chooseBackupFile:"Scegli file di backup", executeRestore:"Ripristina", lastBackup:"Ultimo backup", noBackupYet:"Nessun backup", autoBackupStep:"1. Salva backup completo attuale", recordsUnit:" registrazioni", skipped:"Saltati", errInvalidJson:"JSON non valido", errBadFormat:"Formato errato", errNoValidDecks:"Nessun mazzo valido", errBadVersion:"Versione non supportata", partialError:"Interrotto. Premi di nuovo per riprovare.", retryBtn:"Riprova", emptySkipped:"mazzi vuoti esclusi" , support:"Supporto" },
+  pt: { settings:"Definições", record:"Registo de estudo", today:"Hoje", cardsUnit:" cartões", streak:"Sequência", daysUnit:" dias", accuracy:"Taxa de acerto", wordDecks:"Baralhos de palavras", all:"", decksUnit:" baralhos", total:"Total", wordsUnit:" palavras", newDeck:"Novo baralho", jsonDownload:"Transferir todos os baralhos (JSON)", addLanguage:"Adicionar idioma", reorder:"Reordenar", done:"Concluir", studiedToday:"Estudado hoje", notStudied:"Não estudado", memorization:"Memorizado", review:"Revisão", newCards:"Novos", learned:"Aprendidos", mistakeWait:"Erros em espera", remaining:"Restam", untilFinish:"para terminar", approx:"~", provisional:"estimativa", back:"Voltar", sec50:"50 s", unlimited:"Ilimitado", round:"Uma volta", weakRetry:"Só pontos fracos", choice4:"4 opções", cardFormat:"Cartão", audioOnly:"Só áudio", tapReveal:"Toque para ver a resposta", knew:"Eu sabia", didntKnow:"Não sabia", quit:"Sair", correct:"Certo", incorrect:"Errado", result:"Sessão concluída", studyTime:"Tempo de estudo", xpGained:"XP ganho", level:"Nível", home:"Início", again:"Outra vez", csvImport:"Importar CSV", destination:"Destino", newDeckPerFile:"Novo baralho por ficheiro", deckLanguage:"Idioma do baralho", chooseCsv:"Escolher ficheiros CSV", doImport:"Importar tudo", replaceTitle:"Substituir todas as palavras (JSON)", backup:"1. Guardar cópia atual", chooseJson:"2. Escolher ficheiro JSON", executeReplace:"Substituir", confirmCheck:"Verifiquei o conteúdo", tagline:"Feita por uma estudante de 10 idiomas que odeia memorizar palavras", loading:"A carregar…", loginNeeded:"Inicie sessão para ver os seus baralhos", rename:"Renomear", deleteDeck:"Eliminar baralho", create:"Criar", cancel:"Cancelar", deckName:"Nome do baralho", noDecks:"Ainda não há baralhos", noWeak:"Ainda não há palavras fracas", search:"Pesquisar baralhos", listen:"Ouvir", nextBlock:"Seguinte", weakWords:"Palavras fracas", dataManage:"Dados", jsonAddTitle:"Adicionar baralhos (JSON)", dupPolicy:"Baralhos com o mesmo nome", dupRename:"Renomear com o idioma", dupSkip:"Ignorar", executeAdd:"Adicionar", csvExportDeck:"Guardar este baralho como CSV", csvExportAll:"Guardar todos como CSV", fullBackupBtn:"Guardar cópia completa", restoreTitle:"Restaurar da cópia", chooseBackupFile:"Escolher ficheiro", executeRestore:"Restaurar", lastBackup:"Última cópia", noBackupYet:"Ainda sem cópia", autoBackupStep:"1. Guardar cópia completa atual", recordsUnit:" registos", skipped:"Ignorados", errInvalidJson:"JSON inválido", errBadFormat:"Formato incorreto", errNoValidDecks:"Sem baralhos válidos", errBadVersion:"Versão não suportada", partialError:"Falhou a meio. Prima outra vez para tentar.", retryBtn:"Tentar outra vez", emptySkipped:"baralhos vazios excluídos" , support:"Apoio" },
+  id: { settings:"Pengaturan", record:"Catatan belajar", today:"Hari ini", cardsUnit:" kartu", streak:"Rangkaian", daysUnit:" hari", accuracy:"Ketepatan", wordDecks:"Dek kata", all:"", decksUnit:" dek", total:"Total", wordsUnit:" kata", newDeck:"Dek baru", jsonDownload:"Unduh semua dek (JSON)", addLanguage:"Tambah bahasa", reorder:"Urutkan", done:"Selesai", studiedToday:"Dipelajari hari ini", notStudied:"Belum dipelajari", memorization:"Dihafal", review:"Ulasan", newCards:"Baru", learned:"Dipelajari", mistakeWait:"Kesalahan menunggu", remaining:"Tersisa", untilFinish:"untuk selesai", approx:"~", provisional:"perkiraan", back:"Kembali", sec50:"50 dtk", unlimited:"Tanpa batas", round:"Satu putaran", weakRetry:"Hanya yang lemah", choice4:"4 pilihan", cardFormat:"Kartu hafalan", audioOnly:"Hanya audio", tapReveal:"Ketuk untuk melihat jawaban", knew:"Saya tahu", didntKnow:"Saya tidak tahu", quit:"Keluar", correct:"Benar", incorrect:"Salah", result:"Sesi selesai", studyTime:"Waktu belajar", xpGained:"XP diperoleh", level:"Level", home:"Beranda", again:"Lagi", csvImport:"Impor CSV", destination:"Tujuan", newDeckPerFile:"Dek baru per berkas", deckLanguage:"Bahasa dek", chooseCsv:"Pilih berkas CSV", doImport:"Impor semua", replaceTitle:"Ganti semua kata (JSON)", backup:"1. Simpan cadangan saat ini", chooseJson:"2. Pilih berkas JSON", executeReplace:"Ganti", confirmCheck:"Saya sudah memeriksa isinya", tagline:"Dibuat oleh pelajar 10 bahasa yang sangat membenci menghafal kata", loading:"Memuat…", loginNeeded:"Masuk untuk melihat dek Anda", rename:"Ganti nama", deleteDeck:"Hapus dek", create:"Buat", cancel:"Batal", deckName:"Nama dek", noDecks:"Belum ada dek", noWeak:"Belum ada kata lemah", search:"Cari dek", listen:"Dengarkan", nextBlock:"Berikutnya", weakWords:"Kata lemah", dataManage:"Data", jsonAddTitle:"Tambah dek dari JSON", dupPolicy:"Dek dengan nama sama", dupRename:"Ganti nama dengan bahasa", dupSkip:"Lewati", executeAdd:"Tambah", csvExportDeck:"Simpan dek ini sebagai CSV", csvExportAll:"Simpan semua dek CSV", fullBackupBtn:"Simpan cadangan lengkap", restoreTitle:"Pulihkan dari cadangan", chooseBackupFile:"Pilih berkas cadangan", executeRestore:"Pulihkan", lastBackup:"Cadangan terakhir", noBackupYet:"Belum ada cadangan", autoBackupStep:"1. Simpan cadangan lengkap saat ini", recordsUnit:" catatan", skipped:"Dilewati", errInvalidJson:"JSON tidak valid", errBadFormat:"Format salah", errNoValidDecks:"Tidak ada dek valid", errBadVersion:"Versi tidak didukung", partialError:"Gagal di tengah. Tekan lagi untuk mencoba.", retryBtn:"Coba lagi", emptySkipped:"dek kosong dikecualikan" , support:"Dukungan" },
+  ig: { settings:"Ntọala", record:"Ndekọ mmụta", today:"Taa", cardsUnit:" kaadị", streak:"Usoro", daysUnit:" ụbọchị", accuracy:"Izi ezi", wordDecks:"Ngwugwu okwu", all:"", decksUnit:" ngwugwu", total:"Ngụkọta", wordsUnit:" okwu", newDeck:"Ngwugwu ọhụrụ", jsonDownload:"Budata ngwugwu niile (JSON)", addLanguage:"Tinye asụsụ", reorder:"Hazigharịa", done:"Emechara", studiedToday:"Amụtala taa", notStudied:"Amụtabeghị", memorization:"Echetala", review:"Nyochaa ọzọ", newCards:"Ọhụrụ", learned:"Amụtala", mistakeWait:"Njehie na-echere", remaining:"Fọdụrụ", untilFinish:"ka e mechaa", approx:"~", provisional:"atụmatụ", back:"Laghachi", sec50:"Sekọnd 50", unlimited:"Enweghị njedebe", round:"Otu gburugburu", weakRetry:"Naanị ndị na-esiri ike", choice4:"Nhọrọ 4", cardFormat:"Kaadị", audioOnly:"Ụda naanị", tapReveal:"Pịa ka ị hụ azịza", knew:"Amaara m ya", didntKnow:"Amaghị m ya", quit:"Kwụsị", correct:"Ziri ezi", incorrect:"Ezighi ezi", result:"Emesiela", studyTime:"Oge mmụta", xpGained:"XP enwetara", level:"Ọkwa", home:"Ụlọ", again:"Ọzọ", csvImport:"Bubata CSV", destination:"Ebe ọ ga-aga", newDeckPerFile:"Ngwugwu ọhụrụ kwa faịlụ", deckLanguage:"Asụsụ ngwugwu", chooseCsv:"Họrọ faịlụ CSV", doImport:"Bubata niile", replaceTitle:"Dochie okwu niile (JSON)", backup:"1. Chekwaa nkwado ugbu a", chooseJson:"2. Họrọ faịlụ JSON", executeReplace:"Dochie", confirmCheck:"Enyochala m ọdịnaya", tagline:"Onye na-amụ asụsụ 10 nke kpọrọ ịcheta okwu asị nke ukwuu mere ya", loading:"Na-ebudata…", loginNeeded:"Banye ka ị hụ ngwugwu gị", rename:"Gbanwee aha", deleteDeck:"Hichapụ ngwugwu", create:"Mepụta", cancel:"Kagbuo", deckName:"Aha ngwugwu", noDecks:"Enweghị ngwugwu ọ bụla", noWeak:"Enweghị okwu na-esiri ike", search:"Chọọ ngwugwu", listen:"Gee ntị", nextBlock:"Na-esote", weakWords:"Okwu na-esiri ike", dataManage:"Data", jsonAddTitle:"Tinye ngwugwu site na JSON", dupPolicy:"Ngwugwu nwere otu aha", dupRename:"Gbanwee aha ya na asụsụ", dupSkip:"Gafe", executeAdd:"Tinye", csvExportDeck:"Chekwaa ngwugwu a dị ka CSV", csvExportAll:"Chekwaa ngwugwu niile dị ka CSV", fullBackupBtn:"Chekwaa nkwado zuru ezu", restoreTitle:"Weghachi site na nkwado", chooseBackupFile:"Họrọ faịlụ nkwado", executeRestore:"Weghachi", lastBackup:"Nkwado ikpeazụ", noBackupYet:"Enweghị nkwado ọ bụla", autoBackupStep:"1. Chekwaa nkwado zuru ezu ugbu a", recordsUnit:" ndekọ", skipped:"Agafela", errInvalidJson:"JSON ezighi ezi", errBadFormat:"Ụdị ezighi ezi", errNoValidDecks:"Enweghị ngwugwu dị mma", errBadVersion:"Ụdị anaghị akwado", partialError:"Ọ dara n'etiti. Pịa ọzọ ka ị nwaa ọzọ.", retryBtn:"Nwaa ọzọ", emptySkipped:"ewepụla ngwugwu efu", support:"Nkwado" },
+  "sv": {"settings":"Inställningar","record":"Studielogg","today":"Idag","cardsUnit":" kort","streak":"Svit","daysUnit":" dagar","accuracy":"Träffsäkerhet","wordDecks":"Ordlekar","all":"","decksUnit":" lekar","total":"Totalt","wordsUnit":" ord","newDeck":"Ny lek","jsonDownload":"Ladda ner alla lekar (JSON)","addLanguage":"Lägg till språk","reorder":"Ändra ordning","done":"Klar","studiedToday":"Studerat idag","notStudied":"Inte studerat","memorization":"Inlärt","review":"Repetera","newCards":"Nya","learned":"Inlärda","mistakeWait":"Fel som väntar","remaining":"Kvar","untilFinish":"till målet","approx":"~","provisional":"uppskattning","back":"Tillbaka","sec50":"50 sek","unlimited":"Obegränsat","round":"En omgång","weakRetry":"Bara svåra","choice4":"4 alternativ","cardFormat":"Kort","audioOnly":"Bara ljud","tapReveal":"Tryck för att visa","knew":"Jag kunde det","didntKnow":"Jag kunde inte","quit":"Avsluta","correct":"Rätt","incorrect":"Fel","result":"Passet klart","studyTime":"Studietid","xpGained":"XP intjänade","level":"Nivå","home":"Hem","again":"Igen","csvImport":"Importera CSV-filer","destination":"Mål","newDeckPerFile":"Ny lek per fil","deckLanguage":"Lekens språk","chooseCsv":"Välj CSV-filer","doImport":"Importera alla","replaceTitle":"Ersätt alla ord (JSON)","backup":"1. Spara aktuell säkerhetskopia","chooseJson":"2. Välj JSON-fil","executeReplace":"Ersätt","confirmCheck":"Jag har kontrollerat innehållet","tagline":"Gjord av en språkinlärare med 10 språk som verkligen avskyr att plugga ord","loading":"Laddar…","loginNeeded":"Logga in för att se dina lekar","rename":"Byt namn","deleteDeck":"Ta bort lek","create":"Skapa","cancel":"Avbryt","deckName":"Lekens namn","noDecks":"Inga lekar ännu","noWeak":"Inga svåra ord ännu","search":"Sök lekar","listen":"Lyssna","nextBlock":"Nästa","weakWords":"Svåra ord","dataManage":"Data","jsonAddTitle":"Lägg till lekar från JSON","dupPolicy":"Lekar med samma namn","dupRename":"Byt namn med språk","dupSkip":"Hoppa över","executeAdd":"Lägg till","csvExportDeck":"Spara denna lek som CSV","csvExportAll":"Spara alla lekar som CSV","fullBackupBtn":"Spara fullständig säkerhetskopia","restoreTitle":"Återställ från säkerhetskopia","chooseBackupFile":"Välj säkerhetskopiefil","executeRestore":"Återställ","lastBackup":"Senaste säkerhetskopia","noBackupYet":"Ingen säkerhetskopia ännu","autoBackupStep":"1. Spara aktuell fullständig säkerhetskopia automatiskt","recordsUnit":" poster","skipped":"Överhoppade","errInvalidJson":"Ogiltig JSON","errBadFormat":"Fel format","errNoValidDecks":"Inga giltiga lekar","errBadVersion":"Versionen stöds inte","partialError":"Misslyckades halvvägs. Tryck igen för att försöka på nytt.","retryBtn":"Försök igen","emptySkipped":"tomma lekar uteslutna","support":"Stöd"},
+  "nb": {"settings":"Innstillinger","record":"Studielogg","today":"I dag","cardsUnit":" kort","streak":"Rekke","daysUnit":" dager","accuracy":"Treffsikkerhet","wordDecks":"Ordkortstokker","all":"","decksUnit":" stokker","total":"Totalt","wordsUnit":" ord","newDeck":"Ny stokk","jsonDownload":"Last ned alle stokker (JSON)","addLanguage":"Legg til språk","reorder":"Endre rekkefølge","done":"Ferdig","studiedToday":"Studert i dag","notStudied":"Ikke studert","memorization":"Lært","review":"Repeter","newCards":"Nye","learned":"Lærte","mistakeWait":"Feil som venter","remaining":"Igjen","untilFinish":"til målet","approx":"~","provisional":"anslag","back":"Tilbake","sec50":"50 sek","unlimited":"Ubegrenset","round":"Én runde","weakRetry":"Bare svake","choice4":"4 valg","cardFormat":"Kort","audioOnly":"Bare lyd","tapReveal":"Trykk for å vise","knew":"Jeg kunne det","didntKnow":"Jeg kunne ikke","quit":"Avslutt","correct":"Riktig","incorrect":"Feil","result":"Økten er ferdig","studyTime":"Studietid","xpGained":"XP opptjent","level":"Nivå","home":"Hjem","again":"Igjen","csvImport":"Importer CSV-filer","destination":"Mål","newDeckPerFile":"Ny stokk per fil","deckLanguage":"Stokkens språk","chooseCsv":"Velg CSV-filer","doImport":"Importer alle","replaceTitle":"Erstatt alle ord (JSON)","backup":"1. Lagre nåværende sikkerhetskopi","chooseJson":"2. Velg JSON-fil","executeReplace":"Erstatt","confirmCheck":"Jeg har sjekket innholdet","tagline":"Laget av en språklærer med 10 språk som virkelig hater å pugge ord","loading":"Laster…","loginNeeded":"Logg inn for å se stokkene dine","rename":"Gi nytt navn","deleteDeck":"Slett stokk","create":"Opprett","cancel":"Avbryt","deckName":"Stokkens navn","noDecks":"Ingen stokker ennå","noWeak":"Ingen svake ord ennå","search":"Søk i stokker","listen":"Lytt","nextBlock":"Neste","weakWords":"Svake ord","dataManage":"Data","jsonAddTitle":"Legg til stokker fra JSON","dupPolicy":"Stokker med samme navn","dupRename":"Gi nytt navn med språk","dupSkip":"Hopp over","executeAdd":"Legg til","csvExportDeck":"Lagre denne stokken som CSV","csvExportAll":"Lagre alle stokker som CSV","fullBackupBtn":"Lagre full sikkerhetskopi","restoreTitle":"Gjenopprett fra sikkerhetskopi","chooseBackupFile":"Velg sikkerhetskopifil","executeRestore":"Gjenopprett","lastBackup":"Siste sikkerhetskopi","noBackupYet":"Ingen sikkerhetskopi ennå","autoBackupStep":"1. Lagre nåværende full sikkerhetskopi automatisk","recordsUnit":" poster","skipped":"Hoppet over","errInvalidJson":"Ugyldig JSON","errBadFormat":"Feil format","errNoValidDecks":"Ingen gyldige stokker","errBadVersion":"Versjonen støttes ikke","partialError":"Mislyktes halvveis. Trykk igjen for å prøve på nytt.","retryBtn":"Prøv igjen","emptySkipped":"tomme stokker utelatt","support":"Støtte"},
+  "da": {"settings":"Indstillinger","record":"Studielog","today":"I dag","cardsUnit":" kort","streak":"Stime","daysUnit":" dage","accuracy":"Træfsikkerhed","wordDecks":"Ordkortbunker","all":"","decksUnit":" bunker","total":"I alt","wordsUnit":" ord","newDeck":"Ny bunke","jsonDownload":"Download alle bunker (JSON)","addLanguage":"Tilføj sprog","reorder":"Ændr rækkefølge","done":"Færdig","studiedToday":"Studeret i dag","notStudied":"Ikke studeret","memorization":"Lært","review":"Repetér","newCards":"Nye","learned":"Lærte","mistakeWait":"Fejl, der venter","remaining":"Tilbage","untilFinish":"til målet","approx":"~","provisional":"skøn","back":"Tilbage","sec50":"50 sek.","unlimited":"Ubegrænset","round":"Én runde","weakRetry":"Kun svage","choice4":"4 valgmuligheder","cardFormat":"Kort","audioOnly":"Kun lyd","tapReveal":"Tryk for at vise","knew":"Jeg kunne det","didntKnow":"Jeg kunne ikke","quit":"Afslut","correct":"Rigtigt","incorrect":"Forkert","result":"Sessionen er færdig","studyTime":"Studietid","xpGained":"XP optjent","level":"Niveau","home":"Hjem","again":"Igen","csvImport":"Importér CSV-filer","destination":"Mål","newDeckPerFile":"Ny bunke pr. fil","deckLanguage":"Bunkens sprog","chooseCsv":"Vælg CSV-filer","doImport":"Importér alle","replaceTitle":"Erstat alle ord (JSON)","backup":"1. Gem nuværende sikkerhedskopi","chooseJson":"2. Vælg JSON-fil","executeReplace":"Erstat","confirmCheck":"Jeg har tjekket indholdet","tagline":"Lavet af en sproglærende med 10 sprog, som virkelig hader at lære ord udenad","loading":"Indlæser…","loginNeeded":"Log ind for at se dine bunker","rename":"Omdøb","deleteDeck":"Slet bunke","create":"Opret","cancel":"Annuller","deckName":"Bunkens navn","noDecks":"Ingen bunker endnu","noWeak":"Ingen svage ord endnu","search":"Søg i bunker","listen":"Lyt","nextBlock":"Næste","weakWords":"Svage ord","dataManage":"Data","jsonAddTitle":"Tilføj bunker fra JSON","dupPolicy":"Bunker med samme navn","dupRename":"Omdøb med sprog","dupSkip":"Spring over","executeAdd":"Tilføj","csvExportDeck":"Gem denne bunke som CSV","csvExportAll":"Gem alle bunker som CSV","fullBackupBtn":"Gem fuld sikkerhedskopi","restoreTitle":"Gendan fra sikkerhedskopi","chooseBackupFile":"Vælg sikkerhedskopifil","executeRestore":"Gendan","lastBackup":"Seneste sikkerhedskopi","noBackupYet":"Ingen sikkerhedskopi endnu","autoBackupStep":"1. Gem nuværende fulde sikkerhedskopi automatisk","recordsUnit":" poster","skipped":"Sprunget over","errInvalidJson":"Ugyldig JSON","errBadFormat":"Forkert format","errNoValidDecks":"Ingen gyldige bunker","errBadVersion":"Versionen understøttes ikke","partialError":"Mislykkedes halvvejs. Tryk igen for at prøve igen.","retryBtn":"Prøv igen","emptySkipped":"tomme bunker udeladt","support":"Støtte"},
+  "fi": {"settings":"Asetukset","record":"Opiskeluloki","today":"Tänään","cardsUnit":" korttia","streak":"Putki","daysUnit":" päivää","accuracy":"Tarkkuus","wordDecks":"Sanakorttipakat","all":"","decksUnit":" pakkaa","total":"Yhteensä","wordsUnit":" sanaa","newDeck":"Uusi pakka","jsonDownload":"Lataa kaikki pakat (JSON)","addLanguage":"Lisää kieli","reorder":"Järjestä uudelleen","done":"Valmis","studiedToday":"Opiskeltu tänään","notStudied":"Ei opiskeltu","memorization":"Opittu","review":"Kertaa","newCards":"Uudet","learned":"Opitut","mistakeWait":"Virheet odottavat","remaining":"Jäljellä","untilFinish":"maaliin","approx":"~","provisional":"arvio","back":"Takaisin","sec50":"50 s","unlimited":"Rajaton","round":"Yksi kierros","weakRetry":"Vain heikot","choice4":"4 vaihtoehtoa","cardFormat":"Kortti","audioOnly":"Vain ääni","tapReveal":"Napauta näyttääksesi","knew":"Osasin","didntKnow":"En osannut","quit":"Lopeta","correct":"Oikein","incorrect":"Väärin","result":"Istunto valmis","studyTime":"Opiskeluaika","xpGained":"Ansaittu XP","level":"Taso","home":"Etusivu","again":"Uudelleen","csvImport":"Tuo CSV-tiedostoja","destination":"Kohde","newDeckPerFile":"Uusi pakka per tiedosto","deckLanguage":"Pakan kieli","chooseCsv":"Valitse CSV-tiedostot","doImport":"Tuo kaikki","replaceTitle":"Korvaa kaikki sanat (JSON)","backup":"1. Tallenna nykyinen varmuuskopio","chooseJson":"2. Valitse JSON-tiedosto","executeReplace":"Korvaa","confirmCheck":"Olen tarkistanut sisällön","tagline":"Tekijänä 10 kielen opiskelija, joka todella vihaa sanojen ulkoa opettelua","loading":"Ladataan…","loginNeeded":"Kirjaudu sisään nähdäksesi pakkasi","rename":"Nimeä uudelleen","deleteDeck":"Poista pakka","create":"Luo","cancel":"Peruuta","deckName":"Pakan nimi","noDecks":"Ei vielä pakkoja","noWeak":"Ei vielä heikkoja sanoja","search":"Hae pakkoja","listen":"Kuuntele","nextBlock":"Seuraava","weakWords":"Heikot sanat","dataManage":"Tiedot","jsonAddTitle":"Lisää pakkoja JSONista","dupPolicy":"Samannimiset pakat","dupRename":"Nimeä uudelleen kielellä","dupSkip":"Ohita","executeAdd":"Lisää","csvExportDeck":"Tallenna tämä pakka CSV:nä","csvExportAll":"Tallenna kaikki pakat CSV:nä","fullBackupBtn":"Tallenna täysi varmuuskopio","restoreTitle":"Palauta varmuuskopiosta","chooseBackupFile":"Valitse varmuuskopiotiedosto","executeRestore":"Palauta","lastBackup":"Viimeisin varmuuskopio","noBackupYet":"Ei vielä varmuuskopiota","autoBackupStep":"1. Tallenna nykyinen täysi varmuuskopio automaattisesti","recordsUnit":" merkintää","skipped":"Ohitettu","errInvalidJson":"Virheellinen JSON","errBadFormat":"Väärä muoto","errNoValidDecks":"Ei kelvollisia pakkoja","errBadVersion":"Versiota ei tueta","partialError":"Epäonnistui kesken. Paina uudelleen yrittääksesi uudelleen.","retryBtn":"Yritä uudelleen","emptySkipped":"tyhjät pakat jätetty pois","support":"Tuki"},
+  "nl": {"settings":"Instellingen","record":"Studielogboek","today":"Vandaag","cardsUnit":" kaarten","streak":"Reeks","daysUnit":" dagen","accuracy":"Nauwkeurigheid","wordDecks":"Woordenkaartenstapels","all":"","decksUnit":" stapels","total":"Totaal","wordsUnit":" woorden","newDeck":"Nieuwe stapel","jsonDownload":"Alle stapels downloaden (JSON)","addLanguage":"Taal toevoegen","reorder":"Volgorde wijzigen","done":"Klaar","studiedToday":"Vandaag gestudeerd","notStudied":"Niet gestudeerd","memorization":"Geleerd","review":"Herhalen","newCards":"Nieuw","learned":"Geleerd","mistakeWait":"Fouten in wachtrij","remaining":"Resterend","untilFinish":"tot het einde","approx":"~","provisional":"schatting","back":"Terug","sec50":"50 sec.","unlimited":"Onbeperkt","round":"Eén ronde","weakRetry":"Alleen zwakke","choice4":"4 keuzes","cardFormat":"Kaart","audioOnly":"Alleen audio","tapReveal":"Tik om te tonen","knew":"Ik wist het","didntKnow":"Ik wist het niet","quit":"Stoppen","correct":"Juist","incorrect":"Onjuist","result":"Sessie voltooid","studyTime":"Studietijd","xpGained":"XP verdiend","level":"Niveau","home":"Home","again":"Opnieuw","csvImport":"CSV-bestanden importeren","destination":"Bestemming","newDeckPerFile":"Nieuwe stapel per bestand","deckLanguage":"Taal van de stapel","chooseCsv":"Kies CSV-bestanden","doImport":"Alles importeren","replaceTitle":"Alle woorden vervangen (JSON)","backup":"1. Huidige back-up opslaan","chooseJson":"2. Kies JSON-bestand","executeReplace":"Vervangen","confirmCheck":"Ik heb de inhoud gecontroleerd","tagline":"Gemaakt door een talenleerder met 10 talen die echt een hekel heeft aan woorden stampen","loading":"Laden…","loginNeeded":"Log in om je stapels te zien","rename":"Hernoemen","deleteDeck":"Stapel verwijderen","create":"Aanmaken","cancel":"Annuleren","deckName":"Naam van de stapel","noDecks":"Nog geen stapels","noWeak":"Nog geen zwakke woorden","search":"Stapels zoeken","listen":"Luisteren","nextBlock":"Volgende","weakWords":"Zwakke woorden","dataManage":"Gegevens","jsonAddTitle":"Stapels toevoegen uit JSON","dupPolicy":"Stapels met dezelfde naam","dupRename":"Hernoemen met taal","dupSkip":"Overslaan","executeAdd":"Toevoegen","csvExportDeck":"Deze stapel opslaan als CSV","csvExportAll":"Alle stapels opslaan als CSV","fullBackupBtn":"Volledige back-up opslaan","restoreTitle":"Herstellen uit back-up","chooseBackupFile":"Kies back-upbestand","executeRestore":"Herstellen","lastBackup":"Laatste back-up","noBackupYet":"Nog geen back-up","autoBackupStep":"1. Huidige volledige back-up automatisch opslaan","recordsUnit":" records","skipped":"Overgeslagen","errInvalidJson":"Ongeldige JSON","errBadFormat":"Verkeerd formaat","errNoValidDecks":"Geen geldige stapels","errBadVersion":"Versie niet ondersteund","partialError":"Halverwege mislukt. Druk opnieuw om het nogmaals te proberen.","retryBtn":"Opnieuw proberen","emptySkipped":"lege stapels uitgesloten","support":"Steun"},
+  "pl": {"settings":"Ustawienia","record":"Historia nauki","today":"Dzisiaj","cardsUnit":" fiszek","streak":"Seria","daysUnit":" dni","accuracy":"Trafność","wordDecks":"Zestawy słówek","all":"","decksUnit":" zestawów","total":"Razem","wordsUnit":" słówek","newDeck":"Nowy zestaw","jsonDownload":"Pobierz wszystkie zestawy (JSON)","addLanguage":"Dodaj język","reorder":"Zmień kolejność","done":"Gotowe","studiedToday":"Dziś nauka","notStudied":"Brak nauki","memorization":"Opanowane","review":"Powtórka","newCards":"Nowe","learned":"Nauczone","mistakeWait":"Błędy do powtórki","remaining":"Pozostało","untilFinish":"do końca","approx":"~","provisional":"szacunkowo","back":"Wstecz","sec50":"50 s","unlimited":"Bez limitu","round":"Jedna runda","weakRetry":"Tylko trudne","choice4":"4 odpowiedzi","cardFormat":"Fiszki","audioOnly":"Tylko audio","tapReveal":"Dotknij, aby odkryć","knew":"Znam","didntKnow":"Nie znam","quit":"Zakończ","correct":"Dobrze","incorrect":"Źle","result":"Sesja zakończona","studyTime":"Czas nauki","xpGained":"Zdobyte XP","level":"Poziom","home":"Strona główna","again":"Jeszcze raz","csvImport":"Importuj pliki CSV","destination":"Miejsce docelowe","newDeckPerFile":"Nowy zestaw dla każdego pliku","deckLanguage":"Język zestawu","chooseCsv":"Wybierz pliki CSV","doImport":"Importuj wszystko","replaceTitle":"Zastąp wszystkie słówka (JSON)","backup":"1. Zapisz bieżącą kopię zapasową","chooseJson":"2. Wybierz plik JSON","executeReplace":"Zastąp","confirmCheck":"Treść sprawdzona","tagline":"Aplikacja stworzona przez osobę uczącą się 10 języków, która naprawdę nie znosi zapamiętywania słówek","loading":"Ładowanie…","loginNeeded":"Zaloguj się, aby zobaczyć zestawy","rename":"Zmień nazwę","deleteDeck":"Usuń zestaw","create":"Utwórz","cancel":"Anuluj","deckName":"Nazwa zestawu","noDecks":"Brak zestawów","noWeak":"Brak trudnych słówek","search":"Szukaj zestawów","listen":"Słuchaj","nextBlock":"Dalej","weakWords":"Trudne słówka","dataManage":"Dane","jsonAddTitle":"Dodaj zestawy z JSON","dupPolicy":"Zestawy o tej samej nazwie","dupRename":"Zmień nazwę, dodając język","dupSkip":"Pomiń","executeAdd":"Dodaj","csvExportDeck":"Zapisz ten zestaw jako CSV","csvExportAll":"Zapisz wszystkie zestawy jako CSV","fullBackupBtn":"Zapisz pełną kopię zapasową","restoreTitle":"Przywróć z kopii zapasowej","chooseBackupFile":"Wybierz plik kopii zapasowej","executeRestore":"Przywróć","lastBackup":"Ostatnia kopia zapasowa","noBackupYet":"Brak kopii zapasowej","autoBackupStep":"1. Automatycznie zapisz pełną kopię zapasową","recordsUnit":" rekordów","skipped":"Pominięto","errInvalidJson":"Nieprawidłowy JSON","errBadFormat":"Nieprawidłowy format","errNoValidDecks":"Brak prawidłowych zestawów","errBadVersion":"Nieobsługiwana wersja","partialError":"Przerwano w trakcie. Naciśnij ponownie, aby spróbować jeszcze raz.","retryBtn":"Spróbuj ponownie","emptySkipped":"pominięto puste zestawy","support":"Wsparcie"},
+  "cs": {"settings":"Nastavení","record":"Záznam studia","today":"Dnes","cardsUnit":" kartiček","streak":"Série","daysUnit":" dní","accuracy":"Úspěšnost","wordDecks":"Balíčky slovíček","all":"","decksUnit":" balíčků","total":"Celkem","wordsUnit":" slovíček","newDeck":"Nový balíček","jsonDownload":"Stáhnout všechny balíčky (JSON)","addLanguage":"Přidat jazyk","reorder":"Změnit pořadí","done":"Hotovo","studiedToday":"Dnes studováno","notStudied":"Nestudováno","memorization":"Zapamatováno","review":"Opakování","newCards":"Nové","learned":"Naučeno","mistakeWait":"Chyby k opakování","remaining":"Zbývá","untilFinish":"do konce","approx":"~","provisional":"odhad","back":"Zpět","sec50":"50 s","unlimited":"Neomezeně","round":"Jedno kolo","weakRetry":"Jen obtížné","choice4":"4 možnosti","cardFormat":"Kartičky","audioOnly":"Jen zvuk","tapReveal":"Klepněte pro zobrazení","knew":"Vím","didntKnow":"Nevím","quit":"Ukončit","correct":"Správně","incorrect":"Nesprávně","result":"Sezení dokončeno","studyTime":"Doba studia","xpGained":"Získané XP","level":"Úroveň","home":"Domů","again":"Znovu","csvImport":"Importovat soubory CSV","destination":"Cílové umístění","newDeckPerFile":"Nový balíček pro každý soubor","deckLanguage":"Jazyk balíčku","chooseCsv":"Vybrat soubory CSV","doImport":"Importovat vše","replaceTitle":"Nahradit všechna slovíčka (JSON)","backup":"1. Uložit aktuální zálohu","chooseJson":"2. Vybrat soubor JSON","executeReplace":"Nahradit","confirmCheck":"Obsah zkontrolován","tagline":"Aplikace vytvořená člověkem, který se učí 10 jazyků a naprosto nesnáší učení slovíček nazpaměť","loading":"Načítání…","loginNeeded":"Přihlaste se, abyste viděli své balíčky","rename":"Přejmenovat","deleteDeck":"Smazat balíček","create":"Vytvořit","cancel":"Zrušit","deckName":"Název balíčku","noDecks":"Zatím žádné balíčky","noWeak":"Zatím žádná obtížná slovíčka","search":"Hledat balíčky","listen":"Poslechnout","nextBlock":"Další","weakWords":"Obtížná slovíčka","dataManage":"Data","jsonAddTitle":"Přidat balíčky z JSON","dupPolicy":"Balíčky se stejným názvem","dupRename":"Přejmenovat podle jazyka","dupSkip":"Přeskočit","executeAdd":"Přidat","csvExportDeck":"Uložit tento balíček jako CSV","csvExportAll":"Uložit všechny balíčky jako CSV","fullBackupBtn":"Uložit úplnou zálohu","restoreTitle":"Obnovit ze zálohy","chooseBackupFile":"Vybrat soubor zálohy","executeRestore":"Obnovit","lastBackup":"Poslední záloha","noBackupYet":"Zatím žádná záloha","autoBackupStep":"1. Automaticky uložit aktuální úplnou zálohu","recordsUnit":" záznamů","skipped":"Přeskočeno","errInvalidJson":"Neplatný JSON","errBadFormat":"Nesprávný formát","errNoValidDecks":"Žádné platné balíčky","errBadVersion":"Nepodporovaná verze","partialError":"Selhalo v průběhu. Stiskněte znovu pro opakování.","retryBtn":"Zkusit znovu","emptySkipped":"prázdné balíčky vynechány","support":"Podpora"},
+  "ro": {"accuracy":"Precizie","addLanguage":"Adaugă limbă","again":"Din nou","all":"","approx":"~","audioOnly":"Doar audio","autoBackupStep":"1. Salvează automat copia completă actuală","back":"Înapoi","backup":"1. Salvează copia actuală","cancel":"Anulează","cardFormat":"Card","cardsUnit":" carduri","choice4":"4 variante","chooseBackupFile":"Alege fișierul de copie","chooseCsv":"Alege fișiere CSV","chooseJson":"2. Alege fișierul JSON","confirmCheck":"Am verificat conținutul","correct":"Corect","create":"Creează","csvExportAll":"Salvează toate pachetele ca CSV","csvExportDeck":"Salvează acest pachet ca CSV","csvImport":"Importă fișiere CSV","dataManage":"Date","daysUnit":" zile","deckLanguage":"Limba pachetului","deckName":"Numele pachetului","decksUnit":" pachete","deleteDeck":"Șterge pachetul","destination":"Destinație","didntKnow":"Nu știam","doImport":"Importă tot","done":"Gata","dupPolicy":"Pachete cu același nume","dupRename":"Redenumește cu limba","dupSkip":"Omite","emptySkipped":"pachetele goale au fost excluse","errBadFormat":"Format greșit","errBadVersion":"Versiune neacceptată","errInvalidJson":"JSON invalid","errNoValidDecks":"Niciun pachet valid","executeAdd":"Adaugă","executeReplace":"Înlocuiește","executeRestore":"Restaurează","fullBackupBtn":"Salvează copia completă","home":"Acasă","incorrect":"Greșit","jsonAddTitle":"Adaugă pachete din JSON","jsonDownload":"Descarcă toate pachetele (JSON)","knew":"Știam","lastBackup":"Ultima copie","learned":"Învățate","level":"Nivel","listen":"Ascultă","loading":"Se încarcă…","loginNeeded":"Conectează-te ca să-ți vezi pachetele","memorization":"Memorate","mistakeWait":"Greșeli în așteptare","newCards":"Noi","newDeck":"Pachet nou","newDeckPerFile":"Pachet nou pentru fiecare fișier","nextBlock":"Următorul","noBackupYet":"Încă nu ai nicio copie","noDecks":"Încă nu ai pachete","noWeak":"Încă nu ai cuvinte slabe","notStudied":"Nestudiat","partialError":"A eșuat pe parcurs. Apasă din nou pentru a reîncerca.","provisional":"estimare","quit":"Ieși","record":"Jurnal de studiu","recordsUnit":" înregistrări","remaining":"Rămase","rename":"Redenumește","reorder":"Reordonează","replaceTitle":"Înlocuiește toate cuvintele (JSON)","restoreTitle":"Restaurează din copie","result":"Sesiune încheiată","retryBtn":"Reîncearcă","review":"De revizuit","round":"O rundă","search":"Caută pachete","sec50":"50 sec","settings":"Setări","skipped":"Omise","streak":"Serie","studiedToday":"Studiat azi","studyTime":"Timp de studiu","support":"Susține","tagline":"Creată de o persoană care învață 10 limbi și urăște din suflet să memoreze cuvinte","tapReveal":"Atinge pentru a dezvălui","today":"Azi","total":"Total","unlimited":"Nelimitat","untilFinish":"până la final","weakRetry":"Doar cele slabe","weakWords":"Cuvinte slabe","wordDecks":"Pachete de cuvinte","wordsUnit":" cuvinte","xpGained":"XP câștigat"},
+  "hu": {"accuracy":"Pontosság","addLanguage":"Nyelv hozzáadása","again":"Újra","all":"","approx":"~","audioOnly":"Csak hang","autoBackupStep":"1. Jelenlegi teljes mentés automatikus elmentése","back":"Vissza","backup":"1. Jelenlegi mentés elmentése","cancel":"Mégse","cardFormat":"Kártya","cardsUnit":" kártya","choice4":"4 választás","chooseBackupFile":"Mentésfájl kiválasztása","chooseCsv":"CSV-fájlok kiválasztása","chooseJson":"2. JSON-fájl kiválasztása","confirmCheck":"Ellenőriztem a tartalmat","correct":"Helyes","create":"Létrehozás","csvExportAll":"Összes csomag mentése CSV-ként","csvExportDeck":"Csomag mentése CSV-ként","csvImport":"CSV-fájlok importálása","dataManage":"Adatok","daysUnit":" nap","deckLanguage":"Csomag nyelve","deckName":"Csomag neve","decksUnit":" csomag","deleteDeck":"Csomag törlése","destination":"Cél","didntKnow":"Nem tudtam","doImport":"Összes importálása","done":"Kész","dupPolicy":"Azonos nevű csomagok","dupRename":"Átnevezés a nyelvvel","dupSkip":"Kihagyás","emptySkipped":"üres csomagok kihagyva","errBadFormat":"Hibás formátum","errBadVersion":"Nem támogatott verzió","errInvalidJson":"Érvénytelen JSON","errNoValidDecks":"Nincs érvényes csomag","executeAdd":"Hozzáadás","executeReplace":"Csere","executeRestore":"Visszaállítás","fullBackupBtn":"Teljes mentés elmentése","home":"Főoldal","incorrect":"Helytelen","jsonAddTitle":"Csomagok hozzáadása JSON-ból","jsonDownload":"Összes csomag letöltése (JSON)","knew":"Tudtam","lastBackup":"Utolsó mentés","learned":"Megtanult","level":"Szint","listen":"Meghallgatás","loading":"Betöltés…","loginNeeded":"Jelentkezz be a csomagjaid megtekintéséhez","memorization":"Megjegyzett","mistakeWait":"Hibák várakoznak","newCards":"Új","newDeck":"Új csomag","newDeckPerFile":"Fájlonként új csomag","nextBlock":"Következő","noBackupYet":"Még nincs mentés","noDecks":"Még nincsenek csomagok","noWeak":"Még nincsenek gyenge szavak","notStudied":"Nem tanult","partialError":"Félúton sikertelen. Nyomd meg újra az újrapróbáláshoz.","provisional":"becslés","quit":"Kilépés","record":"Tanulási napló","recordsUnit":" bejegyzés","remaining":"Hátralévő","rename":"Átnevezés","reorder":"Átrendezés","replaceTitle":"Összes szó cseréje (JSON)","restoreTitle":"Visszaállítás mentésből","result":"Munkamenet kész","retryBtn":"Újrapróbálás","review":"Ismétlésre vár","round":"Egy kör","search":"Csomagok keresése","sec50":"50 mp","settings":"Beállítások","skipped":"Kihagyva","streak":"Sorozat","studiedToday":"Ma tanult","studyTime":"Tanulási idő","support":"Támogatás","tagline":"Egy 10 nyelvet tanuló ember készítette, aki ki nem állhatja a szavak magolását","tapReveal":"Koppints a felfedéshez","today":"Ma","total":"Összesen","unlimited":"Korlátlan","untilFinish":"a befejezésig","weakRetry":"Csak a gyengék","weakWords":"Gyenge szavak","wordDecks":"Szókártyacsomagok","wordsUnit":" szó","xpGained":"Szerzett XP"},
+  "hr": {"settings":"Postavke","record":"Zapis učenja","today":"Danas","cardsUnit":" kartica","streak":"Niz","daysUnit":" dana","accuracy":"Točnost","wordDecks":"Setovi riječi","all":"","decksUnit":" setova","total":"Ukupno","wordsUnit":" riječi","newDeck":"Novi set","jsonDownload":"Preuzmi sve setove (JSON)","addLanguage":"Dodaj jezik","reorder":"Promijeni redoslijed","done":"Gotovo","studiedToday":"Učeno danas","notStudied":"Nije učeno","memorization":"Zapamćeno","review":"Ponavljanje","newCards":"Novo","learned":"Naučeno","mistakeWait":"Pogreške za ponavljanje","remaining":"Preostalo","untilFinish":"do kraja","approx":"~","provisional":"procjena","back":"Natrag","sec50":"50 s","unlimited":"Neograničeno","round":"Jedan krug","weakRetry":"Samo teške","choice4":"4 izbora","cardFormat":"Kartice","audioOnly":"Samo zvuk","tapReveal":"Dodirni za prikaz","knew":"Znam","didntKnow":"Ne znam","quit":"Završi","correct":"Točno","incorrect":"Netočno","result":"Sesija završena","studyTime":"Vrijeme učenja","xpGained":"Osvojeni XP","level":"Razina","home":"Početna","again":"Ponovno","csvImport":"Uvezi CSV datoteke","destination":"Odredište","newDeckPerFile":"Novi set za svaku datoteku","deckLanguage":"Jezik seta","chooseCsv":"Odaberi CSV datoteke","doImport":"Uvezi sve","replaceTitle":"Zamijeni sve riječi (JSON)","backup":"1. Spremi trenutnu sigurnosnu kopiju","chooseJson":"2. Odaberi JSON datoteku","executeReplace":"Zamijeni","confirmCheck":"Sadržaj provjeren","tagline":"Aplikaciju je izradila osoba koja uči 10 jezika i uopće ne voli pamćenje riječi","loading":"Učitavanje…","loginNeeded":"Prijavi se da vidiš svoje setove","rename":"Preimenuj","deleteDeck":"Izbriši set","create":"Stvori","cancel":"Otkaži","deckName":"Naziv seta","noDecks":"Još nema setova","noWeak":"Još nema teških riječi","search":"Pretraži setove","listen":"Poslušaj","nextBlock":"Sljedeće","weakWords":"Teške riječi","dataManage":"Podaci","jsonAddTitle":"Dodaj setove iz JSON-a","dupPolicy":"Setovi istog naziva","dupRename":"Preimenuj prema jeziku","dupSkip":"Preskoči","executeAdd":"Dodaj","csvExportDeck":"Spremi ovaj set kao CSV","csvExportAll":"Spremi sve setove kao CSV","fullBackupBtn":"Spremi potpunu sigurnosnu kopiju","restoreTitle":"Vrati iz sigurnosne kopije","chooseBackupFile":"Odaberi datoteku sigurnosne kopije","executeRestore":"Vrati","lastBackup":"Posljednja sigurnosna kopija","noBackupYet":"Još nema sigurnosne kopije","autoBackupStep":"1. Automatski spremi trenutnu potpunu sigurnosnu kopiju","recordsUnit":" zapisa","skipped":"Preskočeno","errInvalidJson":"Nevaljan JSON","errBadFormat":"Pogrešan format","errNoValidDecks":"Nema valjanih setova","errBadVersion":"Nepodržana verzija","partialError":"Neuspjelo tijekom postupka. Pritisni ponovno za novi pokušaj.","retryBtn":"Pokušaj ponovno","emptySkipped":"prazni setovi izostavljeni","support":"Podrška"},
+  "sr": {"settings":"Podešavanja","record":"Zapis učenja","today":"Danas","cardsUnit":" kartica","streak":"Niz","daysUnit":" dana","accuracy":"Tačnost","wordDecks":"Setovi reči","all":"","decksUnit":" setova","total":"Ukupno","wordsUnit":" reči","newDeck":"Novi set","jsonDownload":"Preuzmi sve setove (JSON)","addLanguage":"Dodaj jezik","reorder":"Promeni redosled","done":"Gotovo","studiedToday":"Učeno danas","notStudied":"Nije učeno","memorization":"Zapamćeno","review":"Ponavljanje","newCards":"Novo","learned":"Naučeno","mistakeWait":"Greške za ponavljanje","remaining":"Preostalo","untilFinish":"do kraja","approx":"~","provisional":"procena","back":"Nazad","sec50":"50 s","unlimited":"Neograničeno","round":"Jedan krug","weakRetry":"Samo teške","choice4":"4 izbora","cardFormat":"Kartice","audioOnly":"Samo zvuk","tapReveal":"Dodirni za prikaz","knew":"Znam","didntKnow":"Ne znam","quit":"Završi","correct":"Tačno","incorrect":"Netačno","result":"Sesija završena","studyTime":"Vreme učenja","xpGained":"Osvojeni XP","level":"Nivo","home":"Početna","again":"Ponovo","csvImport":"Uvezi CSV fajlove","destination":"Odredište","newDeckPerFile":"Novi set za svaki fajl","deckLanguage":"Jezik seta","chooseCsv":"Izaberi CSV fajlove","doImport":"Uvezi sve","replaceTitle":"Zameni sve reči (JSON)","backup":"1. Sačuvaj trenutnu rezervnu kopiju","chooseJson":"2. Izaberi JSON fajl","executeReplace":"Zameni","confirmCheck":"Sadržaj proveren","tagline":"Aplikaciju je napravila osoba koja uči 10 jezika i uopšte ne voli pamćenje reči","loading":"Učitavanje…","loginNeeded":"Prijavi se da vidiš svoje setove","rename":"Preimenuj","deleteDeck":"Obriši set","create":"Napravi","cancel":"Otkaži","deckName":"Naziv seta","noDecks":"Još nema setova","noWeak":"Još nema teških reči","search":"Pretraži setove","listen":"Poslušaj","nextBlock":"Sledeće","weakWords":"Teške reči","dataManage":"Podaci","jsonAddTitle":"Dodaj setove iz JSON-a","dupPolicy":"Setovi istog naziva","dupRename":"Preimenuj prema jeziku","dupSkip":"Preskoči","executeAdd":"Dodaj","csvExportDeck":"Sačuvaj ovaj set kao CSV","csvExportAll":"Sačuvaj sve setove kao CSV","fullBackupBtn":"Sačuvaj potpunu rezervnu kopiju","restoreTitle":"Vrati iz rezervne kopije","chooseBackupFile":"Izaberi fajl rezervne kopije","executeRestore":"Vrati","lastBackup":"Poslednja rezervna kopija","noBackupYet":"Još nema rezervne kopije","autoBackupStep":"1. Automatski sačuvaj trenutnu potpunu rezervnu kopiju","recordsUnit":" zapisa","skipped":"Preskočeno","errInvalidJson":"Nevažeći JSON","errBadFormat":"Pogrešan format","errNoValidDecks":"Nema važećih setova","errBadVersion":"Nepodržana verzija","partialError":"Nije uspelo tokom postupka. Pritisni ponovo za novi pokušaj.","retryBtn":"Pokušaj ponovo","emptySkipped":"prazni setovi izostavljeni","support":"Podrška"},
+  "bg": {"accuracy":"Точност","addLanguage":"Добави език","again":"Отново","all":"","approx":"~","audioOnly":"Само аудио","autoBackupStep":"1. Автоматично запази текущото пълно резервно копие","back":"Назад","backup":"1. Запази текущото резервно копие","cancel":"Отказ","cardFormat":"Карта","cardsUnit":" карти","choice4":"4 избора","chooseBackupFile":"Избери файл с резервно копие","chooseCsv":"Избери CSV файлове","chooseJson":"2. Избери JSON файл","confirmCheck":"Проверих съдържанието","correct":"Вярно","create":"Създай","csvExportAll":"Запази всички комплекти като CSV","csvExportDeck":"Запази този комплект като CSV","csvImport":"Импорт на CSV файлове","dataManage":"Данни","daysUnit":" дни","deckLanguage":"Език на комплекта","deckName":"Име на комплекта","decksUnit":" комплекта","deleteDeck":"Изтрий комплекта","destination":"Дестинация","didntKnow":"Не знаех","doImport":"Импортирай всички","done":"Готово","dupPolicy":"Комплекти с еднакво име","dupRename":"Преименувай с езика","dupSkip":"Пропусни","emptySkipped":"празните комплекти са изключени","errBadFormat":"Грешен формат","errBadVersion":"Неподдържана версия","errInvalidJson":"Невалиден JSON","errNoValidDecks":"Няма валидни комплекти","executeAdd":"Добави","executeReplace":"Замени","executeRestore":"Възстанови","fullBackupBtn":"Запази пълно резервно копие","home":"Начало","incorrect":"Грешно","jsonAddTitle":"Добави комплекти от JSON","jsonDownload":"Изтегли всички комплекти (JSON)","knew":"Знаех","lastBackup":"Последно резервно копие","learned":"Научени","level":"Ниво","listen":"Слушай","loading":"Зареждане…","loginNeeded":"Влез, за да видиш комплектите си","memorization":"Запомнени","mistakeWait":"Грешки в очакване","newCards":"Нови","newDeck":"Нов комплект","newDeckPerFile":"Нов комплект за всеки файл","nextBlock":"Следващ","noBackupYet":"Все още няма резервно копие","noDecks":"Все още няма комплекти","noWeak":"Все още няма слаби думи","notStudied":"Неучено","partialError":"Неуспешно по средата. Натисни отново за повторен опит.","provisional":"оценка","quit":"Изход","record":"Дневник на ученето","recordsUnit":" записа","remaining":"Оставащи","rename":"Преименувай","reorder":"Подреди отново","replaceTitle":"Замени всички думи (JSON)","restoreTitle":"Възстанови от резервно копие","result":"Сесията приключи","retryBtn":"Опитай отново","review":"За преговор","round":"Един кръг","search":"Търси комплекти","sec50":"50 сек","settings":"Настройки","skipped":"Пропуснати","streak":"Серия","studiedToday":"Учено днес","studyTime":"Време за учене","support":"Подкрепи","tagline":"Създадено от човек, който учи 10 езика и абсолютно мрази да запаметява думи","tapReveal":"Докосни за показване","today":"Днес","total":"Общо","unlimited":"Без ограничение","untilFinish":"до края","weakRetry":"Само слабите","weakWords":"Слаби думи","wordDecks":"Комплекти думи","wordsUnit":" думи","xpGained":"Спечелен XP"},
+  "sk": {"settings":"Nastavenia","record":"Záznam štúdia","today":"Dnes","cardsUnit":" kartičiek","streak":"Séria","daysUnit":" dní","accuracy":"Úspešnosť","wordDecks":"Balíčky slovíčok","all":"","decksUnit":" balíčkov","total":"Spolu","wordsUnit":" slovíčok","newDeck":"Nový balíček","jsonDownload":"Stiahnuť všetky balíčky (JSON)","addLanguage":"Pridať jazyk","reorder":"Zmeniť poradie","done":"Hotovo","studiedToday":"Dnes študované","notStudied":"Neštudované","memorization":"Zapamätané","review":"Opakovanie","newCards":"Nové","learned":"Naučené","mistakeWait":"Chyby na opakovanie","remaining":"Zostáva","untilFinish":"do konca","approx":"~","provisional":"odhad","back":"Späť","sec50":"50 s","unlimited":"Neobmedzene","round":"Jedno kolo","weakRetry":"Len náročné","choice4":"4 možnosti","cardFormat":"Kartičky","audioOnly":"Len zvuk","tapReveal":"Ťuknite na zobrazenie","knew":"Viem","didntKnow":"Neviem","quit":"Ukončiť","correct":"Správne","incorrect":"Nesprávne","result":"Sedenie dokončené","studyTime":"Čas štúdia","xpGained":"Získané XP","level":"Úroveň","home":"Domov","again":"Znova","csvImport":"Importovať súbory CSV","destination":"Cieľové umiestnenie","newDeckPerFile":"Nový balíček pre každý súbor","deckLanguage":"Jazyk balíčka","chooseCsv":"Vybrať súbory CSV","doImport":"Importovať všetko","replaceTitle":"Nahradiť všetky slovíčka (JSON)","backup":"1. Uložiť aktuálnu zálohu","chooseJson":"2. Vybrať súbor JSON","executeReplace":"Nahradiť","confirmCheck":"Obsah skontrolovaný","tagline":"Aplikácia vytvorená človekom, ktorý sa učí 10 jazykov a úplne neznáša učenie slovíčok naspamäť","loading":"Načítava sa…","loginNeeded":"Prihláste sa, aby ste videli svoje balíčky","rename":"Premenovať","deleteDeck":"Vymazať balíček","create":"Vytvoriť","cancel":"Zrušiť","deckName":"Názov balíčka","noDecks":"Zatiaľ žiadne balíčky","noWeak":"Zatiaľ žiadne náročné slovíčka","search":"Hľadať balíčky","listen":"Vypočuť","nextBlock":"Ďalej","weakWords":"Náročné slovíčka","dataManage":"Dáta","jsonAddTitle":"Pridať balíčky z JSON","dupPolicy":"Balíčky s rovnakým názvom","dupRename":"Premenovať podľa jazyka","dupSkip":"Preskočiť","executeAdd":"Pridať","csvExportDeck":"Uložiť tento balíček ako CSV","csvExportAll":"Uložiť všetky balíčky ako CSV","fullBackupBtn":"Uložiť úplnú zálohu","restoreTitle":"Obnoviť zo zálohy","chooseBackupFile":"Vybrať súbor zálohy","executeRestore":"Obnoviť","lastBackup":"Posledná záloha","noBackupYet":"Zatiaľ žiadna záloha","autoBackupStep":"1. Automaticky uložiť aktuálnu úplnú zálohu","recordsUnit":" záznamov","skipped":"Preskočené","errInvalidJson":"Neplatný JSON","errBadFormat":"Nesprávny formát","errNoValidDecks":"Žiadne platné balíčky","errBadVersion":"Nepodporovaná verzia","partialError":"Zlyhalo v priebehu. Stlačte znova na opakovanie.","retryBtn":"Skúsiť znova","emptySkipped":"prázdne balíčky vynechané","support":"Podpora"},
+  "lt": {"settings":"Nustatymai","record":"Mokymosi įrašas","today":"Šiandien","cardsUnit":" kortelių","streak":"Serija","daysUnit":" dienų","accuracy":"Tikslumas","wordDecks":"Žodžių rinkiniai","all":"","decksUnit":" rinkinių","total":"Iš viso","wordsUnit":" žodžių","newDeck":"Naujas rinkinys","jsonDownload":"Atsisiųsti visus rinkinius (JSON)","addLanguage":"Pridėti kalbą","reorder":"Pertvarkyti","done":"Atlikta","studiedToday":"Mokytasi šiandien","notStudied":"Nesimokyta","memorization":"Įsiminta","review":"Pakartoti","newCards":"Naujos","learned":"Išmokta","mistakeWait":"Laukiančios klaidos","remaining":"Liko","untilFinish":"iki pabaigos","approx":"~","provisional":"apytiksliai","back":"Atgal","sec50":"50 sek.","unlimited":"Neribota","round":"Vienas ratas","weakRetry":"Tik silpni","choice4":"4 variantai","cardFormat":"Kortelė","audioOnly":"Tik garsas","tapReveal":"Bakstelėti ir pamatyti","knew":"Žinojau","didntKnow":"Nežinojau","quit":"Baigti","correct":"Teisinga","incorrect":"Neteisinga","result":"Sesija baigta","studyTime":"Mokymosi laikas","xpGained":"Gauta XP","level":"Lygis","home":"Pradžia","again":"Dar kartą","csvImport":"Importuoti CSV failus","destination":"Tikslas","newDeckPerFile":"Naujas rinkinys kiekvienam failui","deckLanguage":"Rinkinio kalba","chooseCsv":"Pasirinkti CSV failus","doImport":"Importuoti visus","replaceTitle":"Pakeisti visus žodžius (JSON)","backup":"1. Išsaugoti dabartinę atsarginę kopiją","chooseJson":"2. Pasirinkti JSON failą","executeReplace":"Pakeisti","confirmCheck":"Patikrinau turinį","tagline":"Programėlę sukūrė 10 kalbų besimokantis žmogus, kuris labai nekenčia mokytis žodžių atmintinai","loading":"Kraunama…","loginNeeded":"Prisijunkite, kad matytumėte rinkinius","rename":"Pervadinti","deleteDeck":"Ištrinti rinkinį","create":"Sukurti","cancel":"Atšaukti","deckName":"Rinkinio pavadinimas","noDecks":"Dar nėra rinkinių","noWeak":"Dar nėra silpnų žodžių","search":"Ieškoti rinkinių","listen":"Klausytis","nextBlock":"Toliau","weakWords":"Silpni žodžiai","dataManage":"Duomenys","jsonAddTitle":"Pridėti rinkinius iš JSON","dupPolicy":"To paties pavadinimo rinkiniai","dupRename":"Pervadinti su kalba","dupSkip":"Praleisti","executeAdd":"Pridėti","csvExportDeck":"Išsaugoti šį rinkinį kaip CSV","csvExportAll":"Išsaugoti visus rinkinius kaip CSV","fullBackupBtn":"Išsaugoti pilną atsarginę kopiją","restoreTitle":"Atkurti iš atsarginės kopijos","chooseBackupFile":"Pasirinkti atsarginės kopijos failą","executeRestore":"Atkurti","lastBackup":"Paskutinė atsarginė kopija","noBackupYet":"Dar nėra atsarginės kopijos","autoBackupStep":"1. Automatiškai išsaugoti dabartinę pilną atsarginę kopiją","recordsUnit":" įrašų","skipped":"Praleista","errInvalidJson":"Netinkamas JSON","errBadFormat":"Neteisingas formatas","errNoValidDecks":"Nėra tinkamų rinkinių","errBadVersion":"Nepalaikoma versija","partialError":"Nepavyko viduryje. Paspauskite dar kartą, kad bandytumėte iš naujo.","retryBtn":"Bandyti dar kartą","emptySkipped":"tušti rinkiniai neįtraukti","support":"Parama"},
+  "lv": {"settings":"Iestatījumi","record":"Mācību ieraksts","today":"Šodien","cardsUnit":" kartīšu","streak":"Sērija","daysUnit":" dienu","accuracy":"Precizitāte","wordDecks":"Vārdu komplekti","all":"","decksUnit":" komplektu","total":"Kopā","wordsUnit":" vārdu","newDeck":"Jauns komplekts","jsonDownload":"Lejupielādēt visus komplektus (JSON)","addLanguage":"Pievienot valodu","reorder":"Pārkārtot","done":"Gatavs","studiedToday":"Šodien mācīts","notStudied":"Nav mācīts","memorization":"Iegaumēts","review":"Atkārtot","newCards":"Jaunas","learned":"Iemācīts","mistakeWait":"Gaidošās kļūdas","remaining":"Atlicis","untilFinish":"līdz beigām","approx":"~","provisional":"aptuveni","back":"Atpakaļ","sec50":"50 sek.","unlimited":"Bez ierobežojuma","round":"Viena kārta","weakRetry":"Tikai vājie","choice4":"4 izvēles","cardFormat":"Kartīte","audioOnly":"Tikai audio","tapReveal":"Pieskarieties, lai parādītu","knew":"Zināju","didntKnow":"Nezināju","quit":"Beigt","correct":"Pareizi","incorrect":"Nepareizi","result":"Sesija pabeigta","studyTime":"Mācību laiks","xpGained":"Iegūts XP","level":"Līmenis","home":"Sākums","again":"Vēlreiz","csvImport":"Importēt CSV failus","destination":"Galamērķis","newDeckPerFile":"Jauns komplekts katram failam","deckLanguage":"Komplekta valoda","chooseCsv":"Izvēlēties CSV failus","doImport":"Importēt visus","replaceTitle":"Aizstāt visus vārdus (JSON)","backup":"1. Saglabāt pašreizējo rezerves kopiju","chooseJson":"2. Izvēlēties JSON failu","executeReplace":"Aizstāt","confirmCheck":"Es pārbaudīju saturu","tagline":"Lietotni izveidoja 10 valodu apguvējs, kurš ļoti ienīst vārdu iegaumēšanu","loading":"Ielādē…","loginNeeded":"Piesakieties, lai redzētu komplektus","rename":"Pārdēvēt","deleteDeck":"Dzēst komplektu","create":"Izveidot","cancel":"Atcelt","deckName":"Komplekta nosaukums","noDecks":"Vēl nav komplektu","noWeak":"Vēl nav vāju vārdu","search":"Meklēt komplektus","listen":"Klausīties","nextBlock":"Tālāk","weakWords":"Vājie vārdi","dataManage":"Dati","jsonAddTitle":"Pievienot komplektus no JSON","dupPolicy":"Komplekti ar vienādu nosaukumu","dupRename":"Pārdēvēt ar valodu","dupSkip":"Izlaist","executeAdd":"Pievienot","csvExportDeck":"Saglabāt šo komplektu kā CSV","csvExportAll":"Saglabāt visus komplektus kā CSV","fullBackupBtn":"Saglabāt pilnu rezerves kopiju","restoreTitle":"Atjaunot no rezerves kopijas","chooseBackupFile":"Izvēlēties rezerves kopijas failu","executeRestore":"Atjaunot","lastBackup":"Pēdējā rezerves kopija","noBackupYet":"Vēl nav rezerves kopijas","autoBackupStep":"1. Automātiski saglabāt pašreizējo pilno rezerves kopiju","recordsUnit":" ierakstu","skipped":"Izlaists","errInvalidJson":"Nederīgs JSON","errBadFormat":"Nepareizs formāts","errNoValidDecks":"Nav derīgu komplektu","errBadVersion":"Neatbalstīta versija","partialError":"Neizdevās pa vidu. Nospiediet vēlreiz, lai mēģinātu atkārtoti.","retryBtn":"Mēģināt vēlreiz","emptySkipped":"tukšie komplekti izslēgti","support":"Atbalsts"},
+  "et": {"settings":"Seaded","record":"Õppimise kirje","today":"Täna","cardsUnit":" kaarti","streak":"Jada","daysUnit":" päeva","accuracy":"Täpsus","wordDecks":"Sõnapakid","all":"","decksUnit":" pakki","total":"Kokku","wordsUnit":" sõna","newDeck":"Uus pakk","jsonDownload":"Laadi alla kõik pakid (JSON)","addLanguage":"Lisa keel","reorder":"Järjesta ümber","done":"Valmis","studiedToday":"Täna õpitud","notStudied":"Pole õpitud","memorization":"Meelde jäetud","review":"Korda","newCards":"Uued","learned":"Õpitud","mistakeWait":"Ootavad vead","remaining":"Jäänud","untilFinish":"lõpuni","approx":"~","provisional":"hinnanguliselt","back":"Tagasi","sec50":"50 sek","unlimited":"Piiramatu","round":"Üks ring","weakRetry":"Ainult nõrgad","choice4":"4 valikut","cardFormat":"Õppekaart","audioOnly":"Ainult heli","tapReveal":"Puuduta, et näha","knew":"Teadsin","didntKnow":"Ei teadnud","quit":"Lõpeta","correct":"Õige","incorrect":"Vale","result":"Seanss lõpetatud","studyTime":"Õppimisaeg","xpGained":"Saadud XP","level":"Tase","home":"Avaleht","again":"Uuesti","csvImport":"Impordi CSV-faile","destination":"Sihtkoht","newDeckPerFile":"Iga faili kohta uus pakk","deckLanguage":"Paki keel","chooseCsv":"Vali CSV-failid","doImport":"Impordi kõik","replaceTitle":"Asenda kõik sõnad (JSON)","backup":"1. Salvesta praegune varukoopia","chooseJson":"2. Vali JSON-fail","executeReplace":"Asenda","confirmCheck":"Kontrollisin sisu","tagline":"Rakenduse tegi 10 keele õppija, kes vihkab sõnade päheõppimist","loading":"Laadimine…","loginNeeded":"Logi sisse, et näha oma pakke","rename":"Nimeta ümber","deleteDeck":"Kustuta pakk","create":"Loo","cancel":"Tühista","deckName":"Paki nimi","noDecks":"Pakke veel pole","noWeak":"Nõrku sõnu veel pole","search":"Otsi pakke","listen":"Kuula","nextBlock":"Järgmine","weakWords":"Nõrgad sõnad","dataManage":"Andmed","jsonAddTitle":"Lisa pakid JSON-ist","dupPolicy":"Samanimelised pakid","dupRename":"Nimeta keelega ümber","dupSkip":"Jäta vahele","executeAdd":"Lisa","csvExportDeck":"Salvesta see pakk CSV-na","csvExportAll":"Salvesta kõik pakid CSV-na","fullBackupBtn":"Salvesta täielik varukoopia","restoreTitle":"Taasta varukoopiast","chooseBackupFile":"Vali varukoopiafail","executeRestore":"Taasta","lastBackup":"Viimane varukoopia","noBackupYet":"Varukoopiat veel pole","autoBackupStep":"1. Salvesta praegune täielik varukoopia automaatselt","recordsUnit":" kirjet","skipped":"Vahele jäetud","errInvalidJson":"Vigane JSON","errBadFormat":"Vale vorming","errNoValidDecks":"Kehtivaid pakke pole","errBadVersion":"Toetamata versioon","partialError":"Ebaõnnestus poole peal. Uuesti proovimiseks vajuta veel kord.","retryBtn":"Proovi uuesti","emptySkipped":"tühjad pakid välja jäetud","support":"Toetus"},
+  "is": {"settings":"Stillingar","record":"Námsfærsla","today":"Í dag","cardsUnit":" spjöld","streak":"Röð","daysUnit":" dagar","accuracy":"Nákvæmni","wordDecks":"Orðastokkar","all":"","decksUnit":" stokkar","total":"Samtals","wordsUnit":" orð","newDeck":"Nýr stokkur","jsonDownload":"Sækja alla stokka (JSON)","addLanguage":"Bæta við tungumáli","reorder":"Endurraða","done":"Lokið","studiedToday":"Lært í dag","notStudied":"Ekki lært","memorization":"Munað","review":"Endurtaka","newCards":"Ný","learned":"Lært","mistakeWait":"Mistök í bið","remaining":"Eftir","untilFinish":"þar til lokið","approx":"~","provisional":"áætlað","back":"Til baka","sec50":"50 sek.","unlimited":"Ótakmarkað","round":"Ein umferð","weakRetry":"Aðeins veik","choice4":"4 valmöguleikar","cardFormat":"Spjald","audioOnly":"Aðeins hljóð","tapReveal":"Smelltu til að sýna","knew":"Ég vissi það","didntKnow":"Ég vissi það ekki","quit":"Hætta","correct":"Rétt","incorrect":"Rangt","result":"Lotu lokið","studyTime":"Námstími","xpGained":"XP fengið","level":"Stig","home":"Heim","again":"Aftur","csvImport":"Flytja inn CSV-skrár","destination":"Áfangastaður","newDeckPerFile":"Nýr stokkur fyrir hverja skrá","deckLanguage":"Tungumál stokks","chooseCsv":"Velja CSV-skrár","doImport":"Flytja allt inn","replaceTitle":"Skipta út öllum orðum (JSON)","backup":"1. Vista núverandi öryggisafrit","chooseJson":"2. Velja JSON-skrá","executeReplace":"Skipta út","confirmCheck":"Ég yfirfór innihaldið","tagline":"Búið til af manneskju sem lærir 10 tungumál og hatar að læra orð utanbókar","loading":"Hleður…","loginNeeded":"Skráðu þig inn til að sjá stokkana þína","rename":"Endurnefna","deleteDeck":"Eyða stokki","create":"Búa til","cancel":"Hætta við","deckName":"Heiti stokks","noDecks":"Engir stokkar enn","noWeak":"Engin veik orð enn","search":"Leita að stokkum","listen":"Hlusta","nextBlock":"Næst","weakWords":"Veik orð","dataManage":"Gögn","jsonAddTitle":"Bæta stokkum við úr JSON","dupPolicy":"Stokkar með sama heiti","dupRename":"Endurnefna með tungumáli","dupSkip":"Sleppa","executeAdd":"Bæta við","csvExportDeck":"Vista þennan stokk sem CSV","csvExportAll":"Vista alla stokka sem CSV","fullBackupBtn":"Vista fullt öryggisafrit","restoreTitle":"Endurheimta úr öryggisafriti","chooseBackupFile":"Velja öryggisafritsskrá","executeRestore":"Endurheimta","lastBackup":"Síðasta öryggisafrit","noBackupYet":"Ekkert öryggisafrit enn","autoBackupStep":"1. Vista núverandi fullt öryggisafrit sjálfkrafa","recordsUnit":" færslur","skipped":"Sleppt","errInvalidJson":"Ógilt JSON","errBadFormat":"Rangt snið","errNoValidDecks":"Engir gildir stokkar","errBadVersion":"Útgáfa ekki studd","partialError":"Mistókst í miðju ferli. Ýttu aftur til að reyna á ný.","retryBtn":"Reyna aftur","emptySkipped":"tómum stokkum sleppt","support":"Stuðningur"},
+  "ca": {"accuracy":"Precisió","addLanguage":"Afegeix idioma","again":"Un altre cop","all":"","approx":"~","audioOnly":"Només àudio","autoBackupStep":"1. Desa automàticament la còpia completa actual","back":"Enrere","backup":"1. Desa la còpia actual","cancel":"Cancel·la","cardFormat":"Targeta","cardsUnit":" targetes","choice4":"4 opcions","chooseBackupFile":"Tria el fitxer de còpia","chooseCsv":"Tria fitxers CSV","chooseJson":"2. Tria el fitxer JSON","confirmCheck":"He comprovat el contingut","correct":"Correcte","create":"Crea","csvExportAll":"Desa tots els malls com a CSV","csvExportDeck":"Desa aquest mall com a CSV","csvImport":"Importa fitxers CSV","dataManage":"Dades","daysUnit":" dies","deckLanguage":"Idioma del mall","deckName":"Nom del mall","decksUnit":" malls","deleteDeck":"Suprimeix el mall","destination":"Destinació","didntKnow":"No ho sabia","doImport":"Importa-ho tot","done":"Fet","dupPolicy":"Malls amb el mateix nom","dupRename":"Canvia el nom amb l'idioma","dupSkip":"Omet","emptySkipped":"malls buits exclosos","errBadFormat":"Format incorrecte","errBadVersion":"Versió no compatible","errInvalidJson":"JSON no vàlid","errNoValidDecks":"No hi ha malls vàlids","executeAdd":"Afegeix","executeReplace":"Substitueix","executeRestore":"Restaura","fullBackupBtn":"Desa la còpia completa","home":"Inici","incorrect":"Incorrecte","jsonAddTitle":"Afegeix malls des de JSON","jsonDownload":"Descarrega tots els malls (JSON)","knew":"Ho sabia","lastBackup":"Última còpia","learned":"Apreses","level":"Nivell","listen":"Escolta","loading":"S'està carregant…","loginNeeded":"Inicia la sessió per veure els teus malls","memorization":"Memoritzades","mistakeWait":"Errors en espera","newCards":"Noves","newDeck":"Mall nou","newDeckPerFile":"Mall nou per fitxer","nextBlock":"Següent","noBackupYet":"Encara no hi ha cap còpia","noDecks":"Encara no hi ha malls","noWeak":"Encara no hi ha paraules febles","notStudied":"Sense estudiar","partialError":"Ha fallat a mig camí. Prem de nou per tornar-ho a provar.","provisional":"estimació","quit":"Surt","record":"Registre d'estudi","recordsUnit":" registres","remaining":"Restants","rename":"Canvia el nom","reorder":"Reordena","replaceTitle":"Substitueix totes les paraules (JSON)","restoreTitle":"Restaura des d'una còpia","result":"Sessió completada","retryBtn":"Torna-ho a provar","review":"Per repassar","round":"Una ronda","search":"Cerca malls","sec50":"50 s","settings":"Configuració","skipped":"Omesos","streak":"Ratxa","studiedToday":"Estudiat avui","studyTime":"Temps d'estudi","support":"Dona suport","tagline":"Fet per una persona que aprèn 10 idiomes i odia absolutament memoritzar paraules","tapReveal":"Toca per revelar","today":"Avui","total":"Total","unlimited":"Il·limitat","untilFinish":"per acabar","weakRetry":"Només les febles","weakWords":"Paraules febles","wordDecks":"Malls de paraules","wordsUnit":" paraules","xpGained":"XP guanyat"},
+  "el": {"accuracy":"Ακρίβεια","addLanguage":"Προσθήκη γλώσσας","again":"Ξανά","all":"","approx":"~","audioOnly":"Μόνο ήχος","autoBackupStep":"1. Αυτόματη αποθήκευση τρέχοντος πλήρους αντιγράφου","back":"Πίσω","backup":"1. Αποθήκευση τρέχοντος αντιγράφου","cancel":"Ακύρωση","cardFormat":"Κάρτα","cardsUnit":" κάρτες","choice4":"4 επιλογές","chooseBackupFile":"Επιλογή αρχείου αντιγράφου","chooseCsv":"Επιλογή αρχείων CSV","chooseJson":"2. Επιλογή αρχείου JSON","confirmCheck":"Έλεγξα το περιεχόμενο","correct":"Σωστό","create":"Δημιουργία","csvExportAll":"Αποθήκευση όλων των σετ ως CSV","csvExportDeck":"Αποθήκευση αυτού του σετ ως CSV","csvImport":"Εισαγωγή αρχείων CSV","dataManage":"Δεδομένα","daysUnit":" ημέρες","deckLanguage":"Γλώσσα σετ","deckName":"Όνομα σετ","decksUnit":" σετ","deleteDeck":"Διαγραφή σετ","destination":"Προορισμός","didntKnow":"Δεν το ήξερα","doImport":"Εισαγωγή όλων","done":"Έτοιμο","dupPolicy":"Σετ με ίδιο όνομα","dupRename":"Μετονομασία με γλώσσα","dupSkip":"Παράλειψη","emptySkipped":"τα άδεια σετ εξαιρέθηκαν","errBadFormat":"Λάθος μορφή","errBadVersion":"Μη υποστηριζόμενη έκδοση","errInvalidJson":"Μη έγκυρο JSON","errNoValidDecks":"Δεν υπάρχουν έγκυρα σετ","executeAdd":"Προσθήκη","executeReplace":"Αντικατάσταση","executeRestore":"Επαναφορά","fullBackupBtn":"Αποθήκευση πλήρους αντιγράφου","home":"Αρχική","incorrect":"Λάθος","jsonAddTitle":"Προσθήκη σετ από JSON","jsonDownload":"Λήψη όλων των σετ (JSON)","knew":"Το ήξερα","lastBackup":"Τελευταίο αντίγραφο","learned":"Μαθημένες","level":"Επίπεδο","listen":"Ακρόαση","loading":"Φόρτωση…","loginNeeded":"Συνδέσου για να δεις τα σετ σου","memorization":"Απομνημονευμένες","mistakeWait":"Λάθη σε αναμονή","newCards":"Νέες","newDeck":"Νέο σετ","newDeckPerFile":"Νέο σετ ανά αρχείο","nextBlock":"Επόμενο","noBackupYet":"Δεν υπάρχει ακόμα αντίγραφο","noDecks":"Δεν υπάρχουν ακόμα σετ","noWeak":"Δεν υπάρχουν ακόμα αδύναμες λέξεις","notStudied":"Δεν μελετήθηκε","partialError":"Απέτυχε στη μέση. Πάτα ξανά για επανάληψη.","provisional":"εκτίμηση","quit":"Έξοδος","record":"Ημερολόγιο μελέτης","recordsUnit":" εγγραφές","remaining":"Απομένουν","rename":"Μετονομασία","reorder":"Αναδιάταξη","replaceTitle":"Αντικατάσταση όλων των λέξεων (JSON)","restoreTitle":"Επαναφορά από αντίγραφο","result":"Η συνεδρία ολοκληρώθηκε","retryBtn":"Επανάληψη","review":"Για επανάληψη","round":"Ένας γύρος","search":"Αναζήτηση σετ","sec50":"50 δευτ.","settings":"Ρυθμίσεις","skipped":"Παραλείφθηκαν","streak":"Σειρά","studiedToday":"Μελετήθηκε σήμερα","studyTime":"Χρόνος μελέτης","support":"Υποστήριξη","tagline":"Φτιαγμένο από άτομο που μαθαίνει 10 γλώσσες και μισεί απόλυτα να απομνημονεύει λέξεις","tapReveal":"Πάτα για εμφάνιση","today":"Σήμερα","total":"Σύνολο","unlimited":"Απεριόριστο","untilFinish":"μέχρι το τέλος","weakRetry":"Μόνο οι αδύναμες","weakWords":"Αδύναμες λέξεις","wordDecks":"Σετ λέξεων","wordsUnit":" λέξεις","xpGained":"XP που κερδήθηκε"},
+  "tr": {"settings":"Ayarlar","record":"Çalışma kaydı","today":"Bugün","cardsUnit":" kart","streak":"Seri","daysUnit":" gün","accuracy":"Doğruluk","wordDecks":"Kelime desteleri","all":"","decksUnit":" deste","total":"Toplam","wordsUnit":" kelime","newDeck":"Yeni deste","jsonDownload":"Tüm desteleri indir (JSON)","addLanguage":"Dil ekle","reorder":"Yeniden sırala","done":"Bitti","studiedToday":"Bugün çalışıldı","notStudied":"Çalışılmadı","memorization":"Ezberlendi","review":"Tekrar","newCards":"Yeni","learned":"Öğrenildi","mistakeWait":"Bekleyen hatalar","remaining":"Kalan","untilFinish":"bitirmeye","approx":"~","provisional":"tahmini","back":"Geri","sec50":"50 sn","unlimited":"Sınırsız","round":"Bir tur","weakRetry":"Sadece zayıflar","choice4":"4 seçenek","cardFormat":"Bilgi kartı","audioOnly":"Sadece ses","tapReveal":"Göstermek için dokun","knew":"Biliyordum","didntKnow":"Bilmiyordum","quit":"Çık","correct":"Doğru","incorrect":"Yanlış","result":"Oturum tamamlandı","studyTime":"Çalışma süresi","xpGained":"Kazanılan XP","level":"Seviye","home":"Ana sayfa","again":"Tekrar","csvImport":"CSV dosyalarını içe aktar","destination":"Hedef","newDeckPerFile":"Her dosya için yeni deste","deckLanguage":"Deste dili","chooseCsv":"CSV dosyalarını seç","doImport":"Tümünü içe aktar","replaceTitle":"Tüm kelimeleri değiştir (JSON)","backup":"1. Mevcut yedeği kaydet","chooseJson":"2. JSON dosyasını seç","executeReplace":"Değiştir","confirmCheck":"İçeriği kontrol ettim","tagline":"Kelime ezberlemekten nefret eden 10 dil öğrenen biri tarafından yapıldı","loading":"Yükleniyor…","loginNeeded":"Destelerinizi görmek için giriş yapın","rename":"Yeniden adlandır","deleteDeck":"Desteyi sil","create":"Oluştur","cancel":"İptal","deckName":"Deste adı","noDecks":"Henüz deste yok","noWeak":"Henüz zayıf kelime yok","search":"Deste ara","listen":"Dinle","nextBlock":"Sonraki","weakWords":"Zayıf kelimeler","dataManage":"Veri","jsonAddTitle":"JSON'dan deste ekle","dupPolicy":"Aynı adlı desteler","dupRename":"Dille yeniden adlandır","dupSkip":"Atla","executeAdd":"Ekle","csvExportDeck":"Bu desteyi CSV olarak kaydet","csvExportAll":"Tüm desteleri CSV olarak kaydet","fullBackupBtn":"Tam yedeği kaydet","restoreTitle":"Yedekten geri yükle","chooseBackupFile":"Yedek dosyasını seç","executeRestore":"Geri yükle","lastBackup":"Son yedek","noBackupYet":"Henüz yedek yok","autoBackupStep":"1. Mevcut tam yedeği otomatik kaydet","recordsUnit":" kayıt","skipped":"Atlandı","errInvalidJson":"Geçersiz JSON","errBadFormat":"Yanlış biçim","errNoValidDecks":"Geçerli deste yok","errBadVersion":"Desteklenmeyen sürüm","partialError":"Yarıda başarısız oldu. Yeniden denemek için tekrar basın.","retryBtn":"Yeniden dene","emptySkipped":"boş desteler hariç tutuldu","support":"Destek"},
+  "ru": {"settings":"Настройки","record":"История учёбы","today":"Сегодня","cardsUnit":" карточек","streak":"Серия","daysUnit":" дней","accuracy":"Точность","wordDecks":"Колоды слов","all":"","decksUnit":" колод","total":"Всего","wordsUnit":" слов","newDeck":"Новая колода","jsonDownload":"Скачать все колоды (JSON)","addLanguage":"Добавить язык","reorder":"Изменить порядок","done":"Готово","studiedToday":"Учился сегодня","notStudied":"Не учился","memorization":"Выучено","review":"Повторение","newCards":"Новые","learned":"Изучено","mistakeWait":"Ошибки ждут","remaining":"Осталось","untilFinish":"до конца","approx":"~","provisional":"оценка","back":"Назад","sec50":"50 сек","unlimited":"Без лимита","round":"Один круг","weakRetry":"Только слабые","choice4":"4 варианта","cardFormat":"Карточка","audioOnly":"Только звук","tapReveal":"Нажмите, чтобы показать","knew":"Знал(а)","didntKnow":"Не знал(а)","quit":"Выйти","correct":"Правильно","incorrect":"Неправильно","result":"Сессия завершена","studyTime":"Время учёбы","xpGained":"Получено XP","level":"Уровень","home":"Главная","again":"Ещё раз","csvImport":"Импорт CSV-файлов","destination":"Куда","newDeckPerFile":"Новая колода для каждого файла","deckLanguage":"Язык колоды","chooseCsv":"Выбрать CSV-файлы","doImport":"Импортировать всё","replaceTitle":"Заменить все слова (JSON)","backup":"1. Сохранить текущую резервную копию","chooseJson":"2. Выбрать JSON-файл","executeReplace":"Заменить","confirmCheck":"Я проверил(а) содержимое","tagline":"Приложение от изучающей 10 языков, которая терпеть не может зубрить слова","loading":"Загрузка…","loginNeeded":"Войдите, чтобы видеть свои колоды","rename":"Переименовать","deleteDeck":"Удалить колоду","create":"Создать","cancel":"Отмена","deckName":"Название колоды","noDecks":"Колод пока нет","noWeak":"Слабых слов пока нет","search":"Поиск колод","listen":"Слушать","nextBlock":"Далее","weakWords":"Слабые слова","dataManage":"Данные","jsonAddTitle":"Добавить колоды из JSON","dupPolicy":"Колоды с одинаковым названием","dupRename":"Переименовать с языком","dupSkip":"Пропустить","executeAdd":"Добавить","csvExportDeck":"Сохранить эту колоду как CSV","csvExportAll":"Сохранить все колоды как CSV","fullBackupBtn":"Сохранить полную резервную копию","restoreTitle":"Восстановить из резервной копии","chooseBackupFile":"Выбрать файл резервной копии","executeRestore":"Восстановить","lastBackup":"Последняя резервная копия","noBackupYet":"Резервной копии пока нет","autoBackupStep":"1. Автосохранение текущей полной копии","recordsUnit":" записей","skipped":"Пропущено","errInvalidJson":"Недействительный JSON","errBadFormat":"Неверный формат","errNoValidDecks":"Нет действительных колод","errBadVersion":"Неподдерживаемая версия","partialError":"Сбой в процессе. Нажмите ещё раз.","retryBtn":"Повторить","emptySkipped":"пустые колоды исключены","support":"Поддержать"},
+  "uk": {"settings":"Налаштування","record":"Історія навчання","today":"Сьогодні","cardsUnit":" карток","streak":"Серія","daysUnit":" днів","accuracy":"Точність","wordDecks":"Колоди слів","all":"","decksUnit":" колод","total":"Всього","wordsUnit":" слів","newDeck":"Нова колода","jsonDownload":"Завантажити всі колоди (JSON)","addLanguage":"Додати мову","reorder":"Змінити порядок","done":"Готово","studiedToday":"Навчався сьогодні","notStudied":"Не навчався","memorization":"Вивчено","review":"Повторення","newCards":"Нові","learned":"Вивчено","mistakeWait":"Помилки чекають","remaining":"Залишилося","untilFinish":"до кінця","approx":"~","provisional":"оцінка","back":"Назад","sec50":"50 сек","unlimited":"Без обмежень","round":"Одне коло","weakRetry":"Лише слабкі","choice4":"4 варіанти","cardFormat":"Картка","audioOnly":"Лише звук","tapReveal":"Торкніться, щоб показати","knew":"Знав(ла)","didntKnow":"Не знав(ла)","quit":"Вийти","correct":"Правильно","incorrect":"Неправильно","result":"Сесію завершено","studyTime":"Час навчання","xpGained":"Отримано XP","level":"Рівень","home":"Головна","again":"Ще раз","csvImport":"Імпорт CSV-файлів","destination":"Куди","newDeckPerFile":"Нова колода для кожного файлу","deckLanguage":"Мова колоди","chooseCsv":"Вибрати CSV-файли","doImport":"Імпортувати все","replaceTitle":"Замінити всі слова (JSON)","backup":"1. Зберегти поточну резервну копію","chooseJson":"2. Вибрати JSON-файл","executeReplace":"Замінити","confirmCheck":"Я перевірив(ла) вміст","tagline":"Застосунок від вивчаючої 10 мов, яка терпіти не може зубрити слова","loading":"Завантаження…","loginNeeded":"Увійдіть, щоб бачити свої колоди","rename":"Перейменувати","deleteDeck":"Видалити колоду","create":"Створити","cancel":"Скасувати","deckName":"Назва колоди","noDecks":"Колод ще немає","noWeak":"Слабких слів ще немає","search":"Пошук колод","listen":"Слухати","nextBlock":"Далі","weakWords":"Слабкі слова","dataManage":"Дані","jsonAddTitle":"Додати колоди з JSON","dupPolicy":"Колоди з однаковою назвою","dupRename":"Перейменувати з мовою","dupSkip":"Пропустити","executeAdd":"Додати","csvExportDeck":"Зберегти цю колоду як CSV","csvExportAll":"Зберегти всі колоди як CSV","fullBackupBtn":"Зберегти повну резервну копію","restoreTitle":"Відновити з резервної копії","chooseBackupFile":"Вибрати файл резервної копії","executeRestore":"Відновити","lastBackup":"Остання резервна копія","noBackupYet":"Резервної копії ще немає","autoBackupStep":"1. Автозбереження поточної повної копії","recordsUnit":" записів","skipped":"Пропущено","errInvalidJson":"Недійсний JSON","errBadFormat":"Неправильний формат","errNoValidDecks":"Немає дійсних колод","errBadVersion":"Непідтримувана версія","partialError":"Збій у процесі. Натисніть ще раз.","retryBtn":"Повторити","emptySkipped":"порожні колоди виключено","support":"Підтримати"},
+  "ar": {"settings":"الإعدادات","record":"سجل الدراسة","today":"اليوم","cardsUnit":" بطاقة","streak":"السلسلة","daysUnit":" يوم","accuracy":"الدقة","wordDecks":"مجموعات الكلمات","all":"","decksUnit":" مجموعة","total":"المجموع","wordsUnit":" كلمة","newDeck":"مجموعة جديدة","jsonDownload":"تنزيل كل المجموعات (JSON)","addLanguage":"إضافة لغة","reorder":"إعادة الترتيب","done":"تم","studiedToday":"درست اليوم","notStudied":"لم تدرس","memorization":"تم الحفظ","review":"مراجعة","newCards":"جديد","learned":"تم تعلمه","mistakeWait":"أخطاء بانتظارك","remaining":"المتبقي","untilFinish":"حتى الانتهاء","approx":"~","provisional":"تقدير","back":"رجوع","sec50":"50 ثانية","unlimited":"بلا حدود","round":"جولة واحدة","weakRetry":"الضعيفة فقط","choice4":"4 خيارات","cardFormat":"بطاقة تعليمية","audioOnly":"صوت فقط","tapReveal":"انقر للكشف","knew":"كنت أعرفها","didntKnow":"لم أعرفها","quit":"خروج","correct":"صحيح","incorrect":"غير صحيح","result":"انتهت الجلسة","studyTime":"وقت الدراسة","xpGained":"XP المكتسبة","level":"المستوى","home":"الرئيسية","again":"مرة أخرى","csvImport":"استيراد ملفات CSV","destination":"الوجهة","newDeckPerFile":"مجموعة جديدة لكل ملف","deckLanguage":"لغة المجموعة","chooseCsv":"اختيار ملفات CSV","doImport":"استيراد الكل","replaceTitle":"استبدال كل الكلمات (JSON)","backup":"1. حفظ النسخة الاحتياطية الحالية","chooseJson":"2. اختيار ملف JSON","executeReplace":"استبدال","confirmCheck":"لقد تحققت من المحتوى","tagline":"تطبيق من متعلمة 10 لغات تكره حفظ الكلمات بشدة","loading":"جارٍ التحميل…","loginNeeded":"سجل الدخول لرؤية مجموعاتك","rename":"إعادة تسمية","deleteDeck":"حذف المجموعة","create":"إنشاء","cancel":"إلغاء","deckName":"اسم المجموعة","noDecks":"لا مجموعات بعد","noWeak":"لا كلمات ضعيفة بعد","search":"بحث في المجموعات","listen":"استماع","nextBlock":"التالي","weakWords":"الكلمات الضعيفة","dataManage":"البيانات","jsonAddTitle":"إضافة مجموعات من JSON","dupPolicy":"المجموعات بنفس الاسم","dupRename":"إعادة التسمية مع اللغة","dupSkip":"تخطي","executeAdd":"إضافة","csvExportDeck":"حفظ هذه المجموعة كـ CSV","csvExportAll":"حفظ كل المجموعات كـ CSV","fullBackupBtn":"حفظ نسخة احتياطية كاملة","restoreTitle":"الاستعادة من النسخة الاحتياطية","chooseBackupFile":"اختيار ملف النسخة الاحتياطية","executeRestore":"استعادة","lastBackup":"آخر نسخة احتياطية","noBackupYet":"لا نسخة احتياطية بعد","autoBackupStep":"1. حفظ تلقائي للنسخة الكاملة الحالية","recordsUnit":" سجل","skipped":"تم التخطي","errInvalidJson":"JSON غير صالح","errBadFormat":"تنسيق خاطئ","errNoValidDecks":"لا مجموعات صالحة","errBadVersion":"إصدار غير مدعوم","partialError":"فشل في المنتصف. اضغط مرة أخرى للمحاولة.","retryBtn":"إعادة المحاولة","emptySkipped":"تم استبعاد المجموعات الفارغة","support":"دعم"},
+  "hi": {"accuracy":"सटीकता","addLanguage":"भाषा जोड़ें","again":"फिर से","all":"","approx":"~","audioOnly":"सिर्फ़ ऑडियो","autoBackupStep":"1. मौजूदा पूरा बैकअप अपने आप सहेजें","back":"वापस","backup":"1. मौजूदा बैकअप सहेजें","cancel":"रद्द करें","cardFormat":"फ़्लैशकार्ड","cardsUnit":" कार्ड","choice4":"4 विकल्प","chooseBackupFile":"बैकअप फ़ाइल चुनें","chooseCsv":"CSV फ़ाइलें चुनें","chooseJson":"2. JSON फ़ाइल चुनें","confirmCheck":"मैंने सामग्री जाँच ली","correct":"सही","create":"बनाएँ","csvExportAll":"सभी डेक CSV में सहेजें","csvExportDeck":"यह डेक CSV में सहेजें","csvImport":"CSV फ़ाइलें आयात करें","dataManage":"डेटा","daysUnit":" दिन","deckLanguage":"डेक की भाषा","deckName":"डेक का नाम","decksUnit":" डेक","deleteDeck":"डेक हटाएँ","destination":"गंतव्य","didntKnow":"नहीं आता था","doImport":"सभी आयात करें","done":"हो गया","dupPolicy":"एक ही नाम के डेक","dupRename":"भाषा के साथ नाम बदलें","dupSkip":"छोड़ें","emptySkipped":"खाली डेक छोड़े गए","errBadFormat":"गलत प्रारूप","errBadVersion":"असमर्थित संस्करण","errInvalidJson":"मान्य JSON नहीं","errNoValidDecks":"कोई मान्य डेक नहीं","executeAdd":"जोड़ें","executeReplace":"बदलें","executeRestore":"बहाल करें","fullBackupBtn":"पूरा बैकअप सहेजें","home":"होम","incorrect":"गलत","jsonAddTitle":"JSON से डेक जोड़ें","jsonDownload":"सभी डेक डाउनलोड करें (JSON)","knew":"आता था","lastBackup":"आखिरी बैकअप","learned":"सीखा","level":"स्तर","listen":"सुनें","loading":"लोड हो रहा है…","loginNeeded":"अपने डेक देखने के लिए लॉग इन करें","memorization":"याद किया","mistakeWait":"गलतियाँ बाकी","newCards":"नया","newDeck":"नया डेक","newDeckPerFile":"हर फ़ाइल के लिए नया डेक","nextBlock":"आगे","noBackupYet":"अभी कोई बैकअप नहीं","noDecks":"अभी कोई डेक नहीं","noWeak":"अभी कोई कमज़ोर शब्द नहीं","notStudied":"नहीं पढ़ा","partialError":"बीच में विफल। फिर कोशिश के लिए फिर दबाएँ।","provisional":"अनुमान","quit":"छोड़ें","record":"अध्ययन रिकॉर्ड","recordsUnit":" रिकॉर्ड","remaining":"बाकी","rename":"नाम बदलें","reorder":"क्रम बदलें","replaceTitle":"सभी शब्द बदलें (JSON)","restoreTitle":"बैकअप से बहाल करें","result":"सत्र पूरा","retryBtn":"फिर कोशिश करें","review":"दोहराव","round":"एक चक्र","search":"डेक खोजें","sec50":"50 सेकंड","settings":"सेटिंग्स","skipped":"छोड़े गए","streak":"लगातार दिन","studiedToday":"आज पढ़ा","studyTime":"अध्ययन समय","support":"सहायता","tagline":"शब्द याद करने से बिल्कुल नफ़रत करने वाली 10 भाषाएँ सीखने वाली ने बनाया ऐप","tapReveal":"देखने के लिए टैप करें","today":"आज","total":"कुल","unlimited":"असीमित","untilFinish":"पूरा करने तक","weakRetry":"सिर्फ़ कमज़ोर","weakWords":"कमज़ोर शब्द","wordDecks":"शब्द डेक","wordsUnit":" शब्द","xpGained":"मिला XP"},
+  "bn": {"accuracy":"নির্ভুলতা","addLanguage":"ভাষা যোগ করুন","again":"আবার","all":"","approx":"~","audioOnly":"শুধু অডিও","autoBackupStep":"1. বর্তমান পূর্ণ ব্যাকআপ স্বয়ংক্রিয় সংরক্ষণ","back":"ফিরে যান","backup":"1. বর্তমান ব্যাকআপ সংরক্ষণ করুন","cancel":"বাতিল","cardFormat":"ফ্ল্যাশকার্ড","cardsUnit":" কার্ড","choice4":"4টি বিকল্প","chooseBackupFile":"ব্যাকআপ ফাইল বেছে নিন","chooseCsv":"CSV ফাইল বেছে নিন","chooseJson":"2. JSON ফাইল বেছে নিন","confirmCheck":"বিষয়বস্তু দেখেছি","correct":"সঠিক","create":"তৈরি করুন","csvExportAll":"সব ডেক CSV হিসেবে সংরক্ষণ করুন","csvExportDeck":"এই ডেক CSV হিসেবে সংরক্ষণ করুন","csvImport":"CSV ফাইল আমদানি","dataManage":"ডেটা","daysUnit":" দিন","deckLanguage":"ডেকের ভাষা","deckName":"ডেকের নাম","decksUnit":" ডেক","deleteDeck":"ডেক মুছুন","destination":"গন্তব্য","didntKnow":"জানতাম না","doImport":"সব আমদানি করুন","done":"হয়ে গেছে","dupPolicy":"একই নামের ডেক","dupRename":"ভাষাসহ নাম বদলান","dupSkip":"বাদ দিন","emptySkipped":"খালি ডেক বাদ দেওয়া হয়েছে","errBadFormat":"ভুল ফরম্যাট","errBadVersion":"অসমর্থিত সংস্করণ","errInvalidJson":"বৈধ JSON নয়","errNoValidDecks":"কোনো বৈধ ডেক নেই","executeAdd":"যোগ করুন","executeReplace":"বদলান","executeRestore":"পুনরুদ্ধার করুন","fullBackupBtn":"পূর্ণ ব্যাকআপ সংরক্ষণ করুন","home":"হোম","incorrect":"ভুল","jsonAddTitle":"JSON থেকে ডেক যোগ করুন","jsonDownload":"সব ডেক ডাউনলোড (JSON)","knew":"জানতাম","lastBackup":"শেষ ব্যাকআপ","learned":"শেখা হয়েছে","level":"স্তর","listen":"শুনুন","loading":"লোড হচ্ছে…","loginNeeded":"ডেক দেখতে লগ ইন করুন","memorization":"মুখস্থ","mistakeWait":"ভুল বাকি আছে","newCards":"নতুন","newDeck":"নতুন ডেক","newDeckPerFile":"প্রতি ফাইলে নতুন ডেক","nextBlock":"পরের","noBackupYet":"এখনো কোনো ব্যাকআপ নেই","noDecks":"এখনো কোনো ডেক নেই","noWeak":"এখনো কোনো দুর্বল শব্দ নেই","notStudied":"পড়েননি","partialError":"মাঝপথে ব্যর্থ। আবার চেষ্টা করতে আবার চাপুন।","provisional":"আনুমানিক","quit":"ছাড়ুন","record":"পড়ার রেকর্ড","recordsUnit":" রেকর্ড","remaining":"বাকি","rename":"নাম বদলান","reorder":"ক্রম বদলান","replaceTitle":"সব শব্দ বদলান (JSON)","restoreTitle":"ব্যাকআপ থেকে পুনরুদ্ধার","result":"সেশন শেষ","retryBtn":"আবার চেষ্টা করুন","review":"ঝালাই","round":"এক রাউন্ড","search":"ডেক খুঁজুন","sec50":"50 সেকেন্ড","settings":"সেটিংস","skipped":"বাদ দেওয়া হয়েছে","streak":"ধারাবাহিক দিন","studiedToday":"আজ পড়েছেন","studyTime":"পড়ার সময়","support":"সহায়তা","tagline":"শব্দ মুখস্থ করা একদম অপছন্দ করা 10 ভাষা শেখা একজনের তৈরি অ্যাপ","tapReveal":"দেখতে ট্যাপ করুন","today":"আজ","total":"মোট","unlimited":"সীমাহীন","untilFinish":"শেষ করতে","weakRetry":"শুধু দুর্বল","weakWords":"দুর্বল শব্দ","wordDecks":"শব্দের ডেক","wordsUnit":" শব্দ","xpGained":"পাওয়া XP"},
+  "ur": {"settings":"ترتیبات","record":"مطالعے کا ریکارڈ","today":"آج","cardsUnit":" کارڈز","streak":"تسلسل","daysUnit":" دن","accuracy":"درستگی","wordDecks":"لفظ ڈیکس","all":"","decksUnit":" ڈیکس","total":"کل","wordsUnit":" الفاظ","newDeck":"نیا ڈیک","jsonDownload":"تمام ڈیکس ڈاؤن لوڈ کریں (JSON)","addLanguage":"زبان شامل کریں","reorder":"ترتیب بدلیں","done":"ہو گیا","studiedToday":"آج پڑھا","notStudied":"نہیں پڑھا","memorization":"یاد ہو گیا","review":"دہرائی","newCards":"نئے","learned":"سیکھ لیا","mistakeWait":"غلطیاں منتظر ہیں","remaining":"باقی","untilFinish":"ختم ہونے تک","approx":"~","provisional":"اندازہ","back":"واپس","sec50":"50 سیکنڈ","unlimited":"لامحدود","round":"ایک راؤنڈ","weakRetry":"صرف کمزور","choice4":"4 انتخاب","cardFormat":"فلیش کارڈ","audioOnly":"صرف آواز","tapReveal":"دکھانے کے لیے ٹیپ کریں","knew":"مجھے آتا تھا","didntKnow":"مجھے نہیں آتا تھا","quit":"چھوڑیں","correct":"درست","incorrect":"غلط","result":"سیشن مکمل","studyTime":"مطالعے کا وقت","xpGained":"XP حاصل ہوا","level":"سطح","home":"ہوم","again":"دوبارہ","csvImport":"CSV فائلیں درآمد کریں","destination":"منزل","newDeckPerFile":"ہر فائل کے لیے نیا ڈیک","deckLanguage":"ڈیک کی زبان","chooseCsv":"CSV فائلیں منتخب کریں","doImport":"سب درآمد کریں","replaceTitle":"تمام الفاظ بدلیں (JSON)","backup":"1. موجودہ بیک اپ محفوظ کریں","chooseJson":"2. JSON فائل منتخب کریں","executeReplace":"بدلیں","confirmCheck":"میں نے مواد جانچ لیا ہے","tagline":"10 زبانیں سیکھنے والی کا بنایا ہوا ایپ، جسے الفاظ یاد کرنا سخت ناپسند ہے","loading":"لوڈ ہو رہا ہے…","loginNeeded":"اپنے ڈیکس دیکھنے کے لیے لاگ ان کریں","rename":"نام بدلیں","deleteDeck":"ڈیک حذف کریں","create":"بنائیں","cancel":"منسوخ کریں","deckName":"ڈیک کا نام","noDecks":"ابھی کوئی ڈیک نہیں","noWeak":"ابھی کوئی کمزور لفظ نہیں","search":"ڈیکس تلاش کریں","listen":"سنیں","nextBlock":"اگلا","weakWords":"کمزور الفاظ","dataManage":"ڈیٹا","jsonAddTitle":"JSON سے ڈیکس شامل کریں","dupPolicy":"ایک جیسے نام والے ڈیکس","dupRename":"زبان کے ساتھ نام بدلیں","dupSkip":"چھوڑ دیں","executeAdd":"شامل کریں","csvExportDeck":"یہ ڈیک CSV کے طور پر محفوظ کریں","csvExportAll":"تمام ڈیکس CSV کے طور پر محفوظ کریں","fullBackupBtn":"مکمل بیک اپ محفوظ کریں","restoreTitle":"بیک اپ سے بحال کریں","chooseBackupFile":"بیک اپ فائل منتخب کریں","executeRestore":"بحال کریں","lastBackup":"آخری بیک اپ","noBackupYet":"ابھی کوئی بیک اپ نہیں","autoBackupStep":"1. موجودہ مکمل بیک اپ خودکار محفوظ کریں","recordsUnit":" ریکارڈز","skipped":"چھوڑ دیا گیا","errInvalidJson":"درست JSON نہیں","errBadFormat":"غلط فارمیٹ","errNoValidDecks":"کوئی درست ڈیک نہیں","errBadVersion":"غیر معاونت یافتہ ورژن","partialError":"درمیان میں ناکام۔ دوبارہ کوشش کے لیے پھر دبائیں۔","retryBtn":"دوبارہ کوشش کریں","emptySkipped":"خالی ڈیکس خارج کر دیے گئے","support":"سپورٹ"},
+  "fa": {"settings":"تنظیمات","record":"سابقه مطالعه","today":"امروز","cardsUnit":" کارت","streak":"زنجیره","daysUnit":" روز","accuracy":"دقت","wordDecks":"دسته‌های واژه","all":"","decksUnit":" دسته","total":"مجموع","wordsUnit":" واژه","newDeck":"دسته جدید","jsonDownload":"دانلود همه دسته‌ها (JSON)","addLanguage":"افزودن زبان","reorder":"تغییر ترتیب","done":"تمام شد","studiedToday":"امروز خوانده شد","notStudied":"خوانده نشده","memorization":"حفظ شده","review":"مرور","newCards":"جدید","learned":"یاد گرفته شده","mistakeWait":"اشتباه‌ها در انتظارند","remaining":"باقی‌مانده","untilFinish":"تا پایان","approx":"~","provisional":"تخمین","back":"بازگشت","sec50":"50 ثانیه","unlimited":"نامحدود","round":"یک دور","weakRetry":"فقط ضعیف‌ها","choice4":"4 گزینه","cardFormat":"فلش‌کارت","audioOnly":"فقط صدا","tapReveal":"برای نمایش بزنید","knew":"می‌دانستم","didntKnow":"نمی‌دانستم","quit":"خروج","correct":"درست","incorrect":"نادرست","result":"جلسه تمام شد","studyTime":"زمان مطالعه","xpGained":"XP گرفته شد","level":"سطح","home":"خانه","again":"دوباره","csvImport":"وارد کردن فایل‌های CSV","destination":"مقصد","newDeckPerFile":"دسته جدید برای هر فایل","deckLanguage":"زبان دسته","chooseCsv":"انتخاب فایل‌های CSV","doImport":"وارد کردن همه","replaceTitle":"جایگزینی همه واژه‌ها (JSON)","backup":"1. ذخیره پشتیبان فعلی","chooseJson":"2. انتخاب فایل JSON","executeReplace":"جایگزینی","confirmCheck":"محتوا را بررسی کردم","tagline":"اپلیکیشنی ساختهٔ یادگیرندهٔ ۱۰ زبان که از حفظ کردن واژه‌ها متنفر است","loading":"در حال بارگذاری…","loginNeeded":"برای دیدن دسته‌هایتان وارد شوید","rename":"تغییر نام","deleteDeck":"حذف دسته","create":"ایجاد","cancel":"لغو","deckName":"نام دسته","noDecks":"هنوز دسته‌ای نیست","noWeak":"هنوز واژه ضعیفی نیست","search":"جستجوی دسته‌ها","listen":"گوش دادن","nextBlock":"بعدی","weakWords":"واژه‌های ضعیف","dataManage":"داده‌ها","jsonAddTitle":"افزودن دسته از JSON","dupPolicy":"دسته‌های هم‌نام","dupRename":"تغییر نام با زبان","dupSkip":"رد کردن","executeAdd":"افزودن","csvExportDeck":"ذخیره این دسته به‌صورت CSV","csvExportAll":"ذخیره همه دسته‌ها به‌صورت CSV","fullBackupBtn":"ذخیره پشتیبان کامل","restoreTitle":"بازیابی از پشتیبان","chooseBackupFile":"انتخاب فایل پشتیبان","executeRestore":"بازیابی","lastBackup":"آخرین پشتیبان","noBackupYet":"هنوز پشتیبانی نیست","autoBackupStep":"1. ذخیره خودکار پشتیبان کامل فعلی","recordsUnit":" رکورد","skipped":"رد شد","errInvalidJson":"JSON معتبر نیست","errBadFormat":"قالب اشتباه است","errNoValidDecks":"دسته معتبری نیست","errBadVersion":"نسخه پشتیبانی نمی‌شود","partialError":"در میانه کار ناموفق بود. برای تلاش دوباره بزنید.","retryBtn":"تلاش دوباره","emptySkipped":"دسته‌های خالی حذف شدند","support":"پشتیبانی"},
+  "he": {"accuracy":"דיוק","addLanguage":"הוספת שפה","again":"שוב","all":"","approx":"~","audioOnly":"שמע בלבד","autoBackupStep":"1. שמירה אוטומטית של גיבוי מלא נוכחי","back":"חזרה","backup":"1. שמירת גיבוי נוכחי","cancel":"ביטול","cardFormat":"כרטיסיות","cardsUnit":" כרטיסים","choice4":"4 אפשרויות","chooseBackupFile":"בחירת קובץ גיבוי","chooseCsv":"בחירת קבצי CSV","chooseJson":"2. בחירת קובץ JSON","confirmCheck":"בדקתי את התוכן","correct":"נכון","create":"יצירה","csvExportAll":"שמירת כל החפיסות כ־CSV","csvExportDeck":"שמירת חפיסה זו כ־CSV","csvImport":"ייבוא קבצי CSV","dataManage":"נתונים","daysUnit":" ימים","deckLanguage":"שפת החפיסה","deckName":"שם החפיסה","decksUnit":" חפיסות","deleteDeck":"מחיקת חפיסה","destination":"יעד","didntKnow":"לא ידעתי","doImport":"ייבוא הכול","done":"סיום","dupPolicy":"חפיסות באותו שם","dupRename":"שינוי שם עם שפה","dupSkip":"דילוג","emptySkipped":"חפיסות ריקות הוחרגו","errBadFormat":"פורמט שגוי","errBadVersion":"גרסה לא נתמכת","errInvalidJson":"JSON לא תקין","errNoValidDecks":"אין חפיסות תקינות","executeAdd":"הוספה","executeReplace":"החלפה","executeRestore":"שחזור","fullBackupBtn":"שמירת גיבוי מלא","home":"בית","incorrect":"לא נכון","jsonAddTitle":"הוספת חפיסות מ־JSON","jsonDownload":"הורדת כל החפיסות (JSON)","knew":"ידעתי","lastBackup":"גיבוי אחרון","learned":"נלמד","level":"רמה","listen":"האזנה","loading":"טוען…","loginNeeded":"התחבר כדי לראות את החפיסות שלך","memorization":"נשמר בזיכרון","mistakeWait":"טעויות ממתינות","newCards":"חדש","newDeck":"חפיסה חדשה","newDeckPerFile":"חפיסה חדשה לכל קובץ","nextBlock":"הבא","noBackupYet":"עדיין אין גיבוי","noDecks":"עדיין אין חפיסות","noWeak":"עדיין אין מילים חלשות","notStudied":"לא למדת","partialError":"נכשל באמצע. הקש שוב כדי לנסות שוב.","provisional":"הערכה","quit":"יציאה","record":"רישום לימוד","recordsUnit":" רישומים","remaining":"נותרו","rename":"שינוי שם","reorder":"שינוי סדר","replaceTitle":"החלפת כל המילים (JSON)","restoreTitle":"שחזור מגיבוי","result":"המפגש הסתיים","retryBtn":"ניסיון חוזר","review":"חזרה","round":"סיבוב אחד","search":"חיפוש חפיסות","sec50":"50 שניות","settings":"הגדרות","skipped":"דולג","streak":"רצף","studiedToday":"למדת היום","studyTime":"זמן לימוד","support":"תמיכה","tagline":"אפליקציה שיצרה לומדת 10 שפות ששונאת לגמרי לשנן מילים","tapReveal":"הקש לחשיפה","today":"היום","total":"סך הכול","unlimited":"ללא הגבלה","untilFinish":"עד לסיום","weakRetry":"רק חלשות","weakWords":"מילים חלשות","wordDecks":"חפיסות מילים","wordsUnit":" מילים","xpGained":"XP שנצבר"},
+  "th": {"accuracy":"ความแม่นยำ","addLanguage":"เพิ่มภาษา","again":"อีกครั้ง","all":"","approx":"~","audioOnly":"เสียงอย่างเดียว","autoBackupStep":"1. บันทึกข้อมูลสำรองทั้งหมดปัจจุบันอัตโนมัติ","back":"กลับ","backup":"1. บันทึกข้อมูลสำรองปัจจุบัน","cancel":"ยกเลิก","cardFormat":"แฟลชการ์ด","cardsUnit":" การ์ด","choice4":"4 ตัวเลือก","chooseBackupFile":"เลือกไฟล์สำรอง","chooseCsv":"เลือกไฟล์ CSV","chooseJson":"2. เลือกไฟล์ JSON","confirmCheck":"ฉันตรวจสอบเนื้อหาแล้ว","correct":"ถูกต้อง","create":"สร้าง","csvExportAll":"บันทึกทุกชุดเป็น CSV","csvExportDeck":"บันทึกชุดนี้เป็น CSV","csvImport":"นำเข้าไฟล์ CSV","dataManage":"ข้อมูล","daysUnit":" วัน","deckLanguage":"ภาษาของชุด","deckName":"ชื่อชุด","decksUnit":" ชุด","deleteDeck":"ลบชุด","destination":"ปลายทาง","didntKnow":"ไม่รู้","doImport":"นำเข้าทั้งหมด","done":"เสร็จ","dupPolicy":"ชุดชื่อเดียวกัน","dupRename":"เปลี่ยนชื่อพร้อมภาษา","dupSkip":"ข้าม","emptySkipped":"ไม่รวมชุดว่าง","errBadFormat":"รูปแบบผิด","errBadVersion":"เวอร์ชันไม่รองรับ","errInvalidJson":"JSON ไม่ถูกต้อง","errNoValidDecks":"ไม่มีชุดที่ถูกต้อง","executeAdd":"เพิ่ม","executeReplace":"แทนที่","executeRestore":"กู้คืน","fullBackupBtn":"บันทึกข้อมูลสำรองทั้งหมด","home":"หน้าแรก","incorrect":"ไม่ถูกต้อง","jsonAddTitle":"เพิ่มชุดจาก JSON","jsonDownload":"ดาวน์โหลดทุกชุด (JSON)","knew":"รู้แล้ว","lastBackup":"สำรองล่าสุด","learned":"เรียนแล้ว","level":"ระดับ","listen":"ฟัง","loading":"กำลังโหลด…","loginNeeded":"เข้าสู่ระบบเพื่อดูชุดของคุณ","memorization":"จำได้","mistakeWait":"คำที่ผิดรออยู่","newCards":"ใหม่","newDeck":"ชุดใหม่","newDeckPerFile":"ชุดใหม่ต่อไฟล์","nextBlock":"ถัดไป","noBackupYet":"ยังไม่มีข้อมูลสำรอง","noDecks":"ยังไม่มีชุด","noWeak":"ยังไม่มีคำอ่อน","notStudied":"ยังไม่เรียน","partialError":"ล้มเหลวกลางทาง กดอีกครั้งเพื่อลองใหม่","provisional":"ประมาณ","quit":"ออก","record":"บันทึกการเรียน","recordsUnit":" รายการ","remaining":"เหลือ","rename":"เปลี่ยนชื่อ","reorder":"จัดลำดับใหม่","replaceTitle":"แทนที่คำทั้งหมด (JSON)","restoreTitle":"กู้คืนจากข้อมูลสำรอง","result":"จบเซสชัน","retryBtn":"ลองอีกครั้ง","review":"ทบทวน","round":"หนึ่งรอบ","search":"ค้นหาชุด","sec50":"50 วินาที","settings":"การตั้งค่า","skipped":"ข้ามไป","streak":"เรียนต่อเนื่อง","studiedToday":"เรียนวันนี้แล้ว","studyTime":"เวลาเรียน","support":"สนับสนุน","tagline":"แอปที่สร้างโดยผู้เรียน 10 ภาษาที่เกลียดการท่องคำศัพท์สุด ๆ","tapReveal":"แตะเพื่อดู","today":"วันนี้","total":"รวม","unlimited":"ไม่จำกัด","untilFinish":"จนจบ","weakRetry":"เฉพาะคำอ่อน","weakWords":"คำอ่อน","wordDecks":"ชุดคำศัพท์","wordsUnit":" คำ","xpGained":"XP ที่ได้"},
+  "vi": {"accuracy":"Độ chính xác","addLanguage":"Thêm ngôn ngữ","again":"Lại","all":"","approx":"~","audioOnly":"Chỉ âm thanh","autoBackupStep":"1. Tự động lưu bản sao lưu đầy đủ hiện tại","back":"Quay lại","backup":"1. Lưu bản sao lưu hiện tại","cancel":"Hủy","cardFormat":"Thẻ ghi nhớ","cardsUnit":" thẻ","choice4":"4 lựa chọn","chooseBackupFile":"Chọn tệp sao lưu","chooseCsv":"Chọn tệp CSV","chooseJson":"2. Chọn tệp JSON","confirmCheck":"Tôi đã kiểm tra nội dung","correct":"Đúng","create":"Tạo","csvExportAll":"Lưu tất cả bộ thành CSV","csvExportDeck":"Lưu bộ này thành CSV","csvImport":"Nhập tệp CSV","dataManage":"Dữ liệu","daysUnit":" ngày","deckLanguage":"Ngôn ngữ bộ","deckName":"Tên bộ","decksUnit":" bộ","deleteDeck":"Xóa bộ","destination":"Đích","didntKnow":"Tôi không biết","doImport":"Nhập tất cả","done":"Xong","dupPolicy":"Bộ trùng tên","dupRename":"Đổi tên kèm ngôn ngữ","dupSkip":"Bỏ qua","emptySkipped":"đã loại bộ trống","errBadFormat":"Sai định dạng","errBadVersion":"Phiên bản không được hỗ trợ","errInvalidJson":"JSON không hợp lệ","errNoValidDecks":"Không có bộ hợp lệ","executeAdd":"Thêm","executeReplace":"Thay thế","executeRestore":"Khôi phục","fullBackupBtn":"Lưu bản sao lưu đầy đủ","home":"Trang chủ","incorrect":"Sai","jsonAddTitle":"Thêm bộ từ JSON","jsonDownload":"Tải tất cả bộ (JSON)","knew":"Tôi biết","lastBackup":"Sao lưu cuối","learned":"Đã học","level":"Cấp độ","listen":"Nghe","loading":"Đang tải…","loginNeeded":"Đăng nhập để xem bộ của bạn","memorization":"Đã nhớ","mistakeWait":"Lỗi đang chờ","newCards":"Mới","newDeck":"Bộ mới","newDeckPerFile":"Bộ mới cho mỗi tệp","nextBlock":"Tiếp","noBackupYet":"Chưa có bản sao lưu","noDecks":"Chưa có bộ nào","noWeak":"Chưa có từ yếu","notStudied":"Chưa học","partialError":"Thất bại giữa chừng. Nhấn lại để thử lại.","provisional":"ước tính","quit":"Thoát","record":"Hồ sơ học tập","recordsUnit":" bản ghi","remaining":"Còn lại","rename":"Đổi tên","reorder":"Sắp xếp lại","replaceTitle":"Thay thế tất cả từ (JSON)","restoreTitle":"Khôi phục từ bản sao lưu","result":"Hoàn thành phiên","retryBtn":"Thử lại","review":"Ôn tập","round":"Một vòng","search":"Tìm bộ","sec50":"50 giây","settings":"Cài đặt","skipped":"Đã bỏ qua","streak":"Chuỗi ngày","studiedToday":"Đã học hôm nay","studyTime":"Thời gian học","support":"Ủng hộ","tagline":"Ứng dụng do người học 10 ngôn ngữ cực kỳ ghét học thuộc từ vựng tạo ra","tapReveal":"Chạm để xem","today":"Hôm nay","total":"Tổng","unlimited":"Không giới hạn","untilFinish":"để hoàn thành","weakRetry":"Chỉ từ yếu","weakWords":"Từ yếu","wordDecks":"Bộ từ vựng","wordsUnit":" từ","xpGained":"XP nhận được"},
+  "ms": {"settings":"Tetapan","record":"Rekod pembelajaran","today":"Hari ini","cardsUnit":" kad","streak":"Rentetan","daysUnit":" hari","accuracy":"Ketepatan","wordDecks":"Dek perkataan","all":"","decksUnit":" dek","total":"Jumlah","wordsUnit":" perkataan","newDeck":"Dek baharu","jsonDownload":"Muat turun semua dek (JSON)","addLanguage":"Tambah bahasa","reorder":"Susun semula","done":"Selesai","studiedToday":"Belajar hari ini","notStudied":"Belum belajar","memorization":"Dihafal","review":"Ulang kaji","newCards":"Baharu","learned":"Telah dipelajari","mistakeWait":"Kesilapan menunggu","remaining":"Baki","untilFinish":"untuk selesai","approx":"~","provisional":"anggaran","back":"Kembali","sec50":"50 saat","unlimited":"Tanpa had","round":"Satu pusingan","weakRetry":"Yang lemah sahaja","choice4":"4 pilihan","cardFormat":"Kad imbas","audioOnly":"Audio sahaja","tapReveal":"Ketik untuk lihat","knew":"Saya tahu","didntKnow":"Saya tak tahu","quit":"Berhenti","correct":"Betul","incorrect":"Salah","result":"Sesi selesai","studyTime":"Masa belajar","xpGained":"XP diperoleh","level":"Tahap","home":"Laman utama","again":"Lagi","csvImport":"Import fail CSV","destination":"Destinasi","newDeckPerFile":"Dek baharu bagi setiap fail","deckLanguage":"Bahasa dek","chooseCsv":"Pilih fail CSV","doImport":"Import semua","replaceTitle":"Ganti semua perkataan (JSON)","backup":"1. Simpan sandaran semasa","chooseJson":"2. Pilih fail JSON","executeReplace":"Ganti","confirmCheck":"Saya telah menyemak kandungannya","tagline":"Dibuat oleh pelajar 10 bahasa yang memang benci menghafal perkataan","loading":"Memuatkan…","loginNeeded":"Log masuk untuk melihat dek anda","rename":"Namakan semula","deleteDeck":"Padam dek","create":"Cipta","cancel":"Batal","deckName":"Nama dek","noDecks":"Belum ada dek","noWeak":"Belum ada perkataan lemah","search":"Cari dek","listen":"Dengar","nextBlock":"Seterusnya","weakWords":"Perkataan lemah","dataManage":"Data","jsonAddTitle":"Tambah dek daripada JSON","dupPolicy":"Dek nama sama","dupRename":"Namakan semula dengan bahasa","dupSkip":"Langkau","executeAdd":"Tambah","csvExportDeck":"Simpan dek ini sebagai CSV","csvExportAll":"Simpan semua dek sebagai CSV","fullBackupBtn":"Simpan sandaran penuh","restoreTitle":"Pulihkan daripada sandaran","chooseBackupFile":"Pilih fail sandaran","executeRestore":"Pulihkan","lastBackup":"Sandaran terakhir","noBackupYet":"Belum ada sandaran","autoBackupStep":"1. Simpan sandaran penuh semasa secara automatik","recordsUnit":" rekod","skipped":"Dilangkau","errInvalidJson":"JSON tidak sah","errBadFormat":"Format salah","errNoValidDecks":"Tiada dek yang sah","errBadVersion":"Versi tidak disokong","partialError":"Gagal di tengah jalan. Tekan lagi untuk cuba semula.","retryBtn":"Cuba lagi","emptySkipped":"dek kosong dikecualikan","support":"Sokongan"},
+  "fil": {"settings":"Mga Setting","record":"Rekord ng pag-aaral","today":"Ngayon","cardsUnit":" card","streak":"Streak","daysUnit":" araw","accuracy":"Katumpakan","wordDecks":"Mga deck ng salita","all":"","decksUnit":" deck","total":"Kabuuan","wordsUnit":" salita","newDeck":"Bagong deck","jsonDownload":"I-download lahat ng deck (JSON)","addLanguage":"Magdagdag ng wika","reorder":"Ayusin muli","done":"Tapos na","studiedToday":"Nag-aral ngayon","notStudied":"Hindi pa nag-aaral","memorization":"Nasaulo","review":"Balikan","newCards":"Bago","learned":"Natutunan","mistakeWait":"Mga pagkakamaling naghihintay","remaining":"Natitira","untilFinish":"para matapos","approx":"~","provisional":"tantiya","back":"Bumalik","sec50":"50 seg","unlimited":"Walang limitasyon","round":"Isang ikot","weakRetry":"Mahihina lang","choice4":"4 na pagpipilian","cardFormat":"Flashcard","audioOnly":"Audio lang","tapReveal":"I-tap para makita","knew":"Alam ko","didntKnow":"Hindi ko alam","quit":"Umalis","correct":"Tama","incorrect":"Mali","result":"Tapos na ang session","studyTime":"Oras ng pag-aaral","xpGained":"XP na nakuha","level":"Antas","home":"Home","again":"Ulit","csvImport":"Mag-import ng CSV file","destination":"Destinasyon","newDeckPerFile":"Bagong deck bawat file","deckLanguage":"Wika ng deck","chooseCsv":"Pumili ng CSV file","doImport":"I-import lahat","replaceTitle":"Palitan lahat ng salita (JSON)","backup":"1. I-save ang kasalukuyang backup","chooseJson":"2. Pumili ng JSON file","executeReplace":"Palitan","confirmCheck":"Nasuri ko na ang nilalaman","tagline":"Ginawa ng isang nag-aaral ng 10 wika na talagang ayaw magsaulo ng mga salita","loading":"Naglo-load…","loginNeeded":"Mag-log in para makita ang mga deck mo","rename":"Palitan ang pangalan","deleteDeck":"Burahin ang deck","create":"Gumawa","cancel":"Kanselahin","deckName":"Pangalan ng deck","noDecks":"Wala pang deck","noWeak":"Wala pang mahinang salita","search":"Maghanap ng deck","listen":"Makinig","nextBlock":"Susunod","weakWords":"Mahihinang salita","dataManage":"Data","jsonAddTitle":"Magdagdag ng deck mula sa JSON","dupPolicy":"Mga deck na magkapareho ang pangalan","dupRename":"Palitan ang pangalan gamit ang wika","dupSkip":"Laktawan","executeAdd":"Idagdag","csvExportDeck":"I-save ang deck na ito bilang CSV","csvExportAll":"I-save lahat ng deck bilang CSV","fullBackupBtn":"I-save ang buong backup","restoreTitle":"I-restore mula sa backup","chooseBackupFile":"Pumili ng backup file","executeRestore":"I-restore","lastBackup":"Huling backup","noBackupYet":"Wala pang backup","autoBackupStep":"1. Awtomatikong i-save ang kasalukuyang buong backup","recordsUnit":" rekord","skipped":"Nilaktawan","errInvalidJson":"Hindi wastong JSON","errBadFormat":"Maling format","errNoValidDecks":"Walang wastong deck","errBadVersion":"Hindi suportadong bersyon","partialError":"Nabigo sa kalagitnaan. Pindutin ulit para subukan muli.","retryBtn":"Subukan muli","emptySkipped":"hindi kasama ang mga walang lamang deck","support":"Suporta"},
+  "yo": {"settings":"Ètò","record":"Ìkọsílẹ̀ ẹ̀kọ́","today":"Lónìí","cardsUnit":" káàdì","streak":"Ìtẹ̀síwájú","daysUnit":" ọjọ́","accuracy":"Ìṣe déédé","wordDecks":"Àwọn káàdì ọ̀rọ̀","all":"","decksUnit":" ìdìpọ̀","total":"Àpapọ̀","wordsUnit":" ọ̀rọ̀","newDeck":"Ìdìpọ̀ tuntun","jsonDownload":"Gba gbogbo ìdìpọ̀ sílẹ̀ (JSON)","addLanguage":"Fi èdè kún un","reorder":"Tún ṣètò","done":"Ó parí","studiedToday":"Ó kẹ́kọ̀ọ́ lónìí","notStudied":"Kò tíì kẹ́kọ̀ọ́","memorization":"Ó ti yé mi","review":"Àtúnyẹ̀wò","newCards":"Tuntun","learned":"Ó ti kọ́","mistakeWait":"Àṣìṣe tó ń dúró","remaining":"Tó kù","untilFinish":"láti parí","approx":"~","provisional":"ìṣirò","back":"Padà","sec50":"ìṣẹ́jú-àáyá 50","unlimited":"Kò lópin","round":"Ìyípo kan","weakRetry":"Àìlera nìkan","choice4":"Àṣàyàn 4","cardFormat":"Káàdì ìkọ́ni","audioOnly":"Ohùn nìkan","tapReveal":"Tẹ̀ láti rí i","knew":"Mo mọ̀ ọ́n","didntKnow":"N kò mọ̀ ọ́n","quit":"Jáde","correct":"Ó tọ́","incorrect":"Kò tọ́","result":"Ìkẹ́kọ̀ọ́ parí","studyTime":"Àkókò ẹ̀kọ́","xpGained":"XP tí a rí","level":"Ìpele","home":"Ilé","again":"Lẹ́ẹ̀kan sí i","csvImport":"Gbé àwọn fáìlì CSV wọlé","destination":"Ibi tí yóò lọ","newDeckPerFile":"Ìdìpọ̀ tuntun fún fáìlì kọ̀ọ̀kan","deckLanguage":"Èdè ìdìpọ̀","chooseCsv":"Yan àwọn fáìlì CSV","doImport":"Gbé gbogbo wọlé","replaceTitle":"Rọ́pò gbogbo ọ̀rọ̀ (JSON)","backup":"1. Fi àfipamọ́ lọ́wọ́lọ́wọ́ pamọ́","chooseJson":"2. Yan fáìlì JSON","executeReplace":"Rọ́pò","confirmCheck":"Mo ti ṣàyẹ̀wò àwọn tó wà nínú rẹ̀","tagline":"Akẹ́kọ̀ọ́ èdè mẹ́wàá tó kórìíra fífi ọ̀rọ̀ sọ́kàn gan-an ló ṣe é","loading":"Ó ń gbé e wọlé…","loginNeeded":"Wọlé láti rí àwọn ìdìpọ̀ rẹ","rename":"Tún orúkọ rẹ̀ ṣe","deleteDeck":"Pa ìdìpọ̀ rẹ́","create":"Ṣẹ̀dá","cancel":"Fagilé","deckName":"Orúkọ ìdìpọ̀","noDecks":"Kò sí ìdìpọ̀ síbẹ̀","noWeak":"Kò sí ọ̀rọ̀ àìlera síbẹ̀","search":"Wá ìdìpọ̀","listen":"Gbọ́","nextBlock":"Tó kàn","weakWords":"Àwọn ọ̀rọ̀ àìlera","dataManage":"Dátà","jsonAddTitle":"Fi ìdìpọ̀ kún un láti JSON","dupPolicy":"Àwọn ìdìpọ̀ tó ní orúkọ kan náà","dupRename":"Tún orúkọ ṣe pẹ̀lú èdè","dupSkip":"Fò ó","executeAdd":"Fi kún un","csvExportDeck":"Fi ìdìpọ̀ yìí pamọ́ gẹ́gẹ́ bí CSV","csvExportAll":"Fi gbogbo ìdìpọ̀ pamọ́ gẹ́gẹ́ bí CSV","fullBackupBtn":"Fi àfipamọ́ kíkún pamọ́","restoreTitle":"Mú padà láti inú àfipamọ́","chooseBackupFile":"Yan fáìlì àfipamọ́","executeRestore":"Mú padà","lastBackup":"Àfipamọ́ ìkẹyìn","noBackupYet":"Kò sí àfipamọ́ síbẹ̀","autoBackupStep":"1. Fi àfipamọ́ kíkún lọ́wọ́lọ́wọ́ pamọ́ fúnra rẹ̀","recordsUnit":" ìkọsílẹ̀","skipped":"A fò ó","errInvalidJson":"JSON tí kò tọ́","errBadFormat":"Ìṣètò tí kò tọ́","errNoValidDecks":"Kò sí ìdìpọ̀ tó tọ́","errBadVersion":"Ẹ̀yà tí kò ní àtìlẹ́yìn","partialError":"Ó kùnà láàárín. Tẹ̀ ẹ́ lẹ́ẹ̀kan sí i láti tún gbìyànjú.","retryBtn":"Tún gbìyànjú","emptySkipped":"a yọ àwọn ìdìpọ̀ òfo kúrò","support":"Àtìlẹ́yìn"},
+  "ha": {"settings":"Saituna","record":"Tarihin karatu","today":"Yau","cardsUnit":" kati","streak":"Jerin kwanaki","daysUnit":" kwanaki","accuracy":"Daidaito","wordDecks":"Kundin kalmomi","all":"","decksUnit":" kundin","total":"Jimla","wordsUnit":" kalmomi","newDeck":"Sabon kundi","jsonDownload":"Sauke duk kundin (JSON)","addLanguage":"Ƙara harshe","reorder":"Sake tsarawa","done":"An gama","studiedToday":"An yi karatu yau","notStudied":"Ba a yi karatu ba","memorization":"An haddace","review":"Bitawa","newCards":"Sabbi","learned":"An koya","mistakeWait":"Kuskuren da ke jira","remaining":"Abin da ya rage","untilFinish":"don gamawa","approx":"~","provisional":"ƙiyasin","back":"Koma","sec50":"dakika 50","unlimited":"Ba iyaka","round":"Zagaye ɗaya","weakRetry":"Masu rauni kaɗai","choice4":"Zaɓi 4","cardFormat":"Katin koyo","audioOnly":"Sauti kaɗai","tapReveal":"Taɓa don gani","knew":"Na sani","didntKnow":"Ban sani ba","quit":"Fita","correct":"Daidai","incorrect":"Ba daidai ba","result":"An gama zaman","studyTime":"Lokacin karatu","xpGained":"XP da aka samu","level":"Mataki","home":"Gida","again":"Sake","csvImport":"Shigo da fayilolin CSV","destination":"Wurin zuwa","newDeckPerFile":"Sabon kundi ga kowane fayil","deckLanguage":"Harshen kundi","chooseCsv":"Zaɓi fayilolin CSV","doImport":"Shigo da duka","replaceTitle":"Maye gurbin duk kalmomi (JSON)","backup":"1. Ajiye kwafin yanzu","chooseJson":"2. Zaɓi fayil ɗin JSON","executeReplace":"Maye gurbi","confirmCheck":"Na duba abin da ke ciki","tagline":"Mai koyon harsuna 10 da ya ƙi haddace kalmomi ƙwarai ne ya ƙera shi","loading":"Ana lodawa…","loginNeeded":"Shiga don ganin kundin ka","rename":"Sake suna","deleteDeck":"Share kundi","create":"Ƙirƙira","cancel":"Soke","deckName":"Sunan kundi","noDecks":"Babu kundi tukuna","noWeak":"Babu kalmomi masu rauni tukuna","search":"Nemo kundi","listen":"Saurara","nextBlock":"Na gaba","weakWords":"Kalmomi masu rauni","dataManage":"Bayanai","jsonAddTitle":"Ƙara kundi daga JSON","dupPolicy":"Kundin da suka yi suna ɗaya","dupRename":"Sake suna da harshe","dupSkip":"Tsallake","executeAdd":"Ƙara","csvExportDeck":"Ajiye wannan kundi a matsayin CSV","csvExportAll":"Ajiye duk kundin a matsayin CSV","fullBackupBtn":"Ajiye cikakken kwafi","restoreTitle":"Mayar daga kwafi","chooseBackupFile":"Zaɓi fayil ɗin kwafi","executeRestore":"Mayar","lastBackup":"Kwafin ƙarshe","noBackupYet":"Babu kwafi tukuna","autoBackupStep":"1. Ajiye cikakken kwafin yanzu ta atomatik","recordsUnit":" tarihin","skipped":"An tsallake","errInvalidJson":"JSON mara inganci","errBadFormat":"Tsari mara kyau","errNoValidDecks":"Babu ingantaccen kundi","errBadVersion":"Sigar da ba a goyi baya ba","partialError":"Ya gaza a tsakiya. Latsa sake don sake gwadawa.","retryBtn":"Sake gwadawa","emptySkipped":"an cire kundin banza","support":"Tallafi"},
+  "sw": {"settings":"Mipangilio","record":"Rekodi ya kujifunza","today":"Leo","cardsUnit":" kadi","streak":"Mfululizo","daysUnit":" siku","accuracy":"Usahihi","wordDecks":"Seti za maneno","all":"","decksUnit":" seti","total":"Jumla","wordsUnit":" maneno","newDeck":"Seti mpya","jsonDownload":"Pakua seti zote (JSON)","addLanguage":"Ongeza lugha","reorder":"Panga upya","done":"Imekamilika","studiedToday":"Amesoma leo","notStudied":"Hajasoma","memorization":"Imekaririwa","review":"Mapitio","newCards":"Mpya","learned":"Imejifunzwa","mistakeWait":"Makosa yanayosubiri","remaining":"Iliyobaki","untilFinish":"kumaliza","approx":"~","provisional":"makadirio","back":"Rudi","sec50":"sekunde 50","unlimited":"Bila kikomo","round":"Mzunguko mmoja","weakRetry":"Dhaifu pekee","choice4":"Chaguo 4","cardFormat":"Kadi ya kujifunza","audioOnly":"Sauti pekee","tapReveal":"Gusa kuona","knew":"Nilijua","didntKnow":"Sikujua","quit":"Acha","correct":"Sahihi","incorrect":"Si sahihi","result":"Kipindi kimekamilika","studyTime":"Muda wa kusoma","xpGained":"XP iliyopatikana","level":"Kiwango","home":"Nyumbani","again":"Tena","csvImport":"Ingiza faili za CSV","destination":"Mahali pa kwenda","newDeckPerFile":"Seti mpya kwa kila faili","deckLanguage":"Lugha ya seti","chooseCsv":"Chagua faili za CSV","doImport":"Ingiza zote","replaceTitle":"Badilisha maneno yote (JSON)","backup":"1. Hifadhi nakala ya sasa","chooseJson":"2. Chagua faili ya JSON","executeReplace":"Badilisha","confirmCheck":"Nimekagua yaliyomo","tagline":"Imetengenezwa na mwanafunzi wa lugha 10 anayechukia kabisa kukariri maneno","loading":"Inapakia…","loginNeeded":"Ingia ili kuona seti zako","rename":"Badili jina","deleteDeck":"Futa seti","create":"Unda","cancel":"Ghairi","deckName":"Jina la seti","noDecks":"Hakuna seti bado","noWeak":"Hakuna maneno dhaifu bado","search":"Tafuta seti","listen":"Sikiliza","nextBlock":"Inayofuata","weakWords":"Maneno dhaifu","dataManage":"Data","jsonAddTitle":"Ongeza seti kutoka JSON","dupPolicy":"Seti zenye jina moja","dupRename":"Badili jina kwa lugha","dupSkip":"Ruka","executeAdd":"Ongeza","csvExportDeck":"Hifadhi seti hii kama CSV","csvExportAll":"Hifadhi seti zote kama CSV","fullBackupBtn":"Hifadhi nakala kamili","restoreTitle":"Rejesha kutoka nakala","chooseBackupFile":"Chagua faili ya nakala","executeRestore":"Rejesha","lastBackup":"Nakala ya mwisho","noBackupYet":"Hakuna nakala bado","autoBackupStep":"1. Hifadhi nakala kamili ya sasa kiotomatiki","recordsUnit":" rekodi","skipped":"Imerukwa","errInvalidJson":"JSON si sahihi","errBadFormat":"Muundo si sahihi","errNoValidDecks":"Hakuna seti sahihi","errBadVersion":"Toleo lisilotumika","partialError":"Imeshindwa katikati. Bonyeza tena ili ujaribu tena.","retryBtn":"Jaribu tena","emptySkipped":"seti tupu zimeondolewa","support":"Usaidizi"},
+} as const;
+type Labels = Record<keyof typeof L.ja, string>;
 
+// ---- helpers ----
 function createId() {
-  if (typeof crypto !== "undefined" && "randomUUID" in crypto) {
-    return crypto.randomUUID();
-  }
+  if (typeof crypto !== "undefined" && "randomUUID" in crypto) return crypto.randomUUID();
   return `${Date.now()}-${Math.random().toString(36).slice(2)}`;
 }
-
-async function compressDeckCover(file: File): Promise<string> {
-  const objectUrl = URL.createObjectURL(file);
-
-  try {
-    const image = await new Promise<HTMLImageElement>((resolve, reject) => {
-      const img = new Image();
-      img.onload = () => resolve(img);
-      img.onerror = () => reject(new Error("画像を読み込めませんでした。別の画像をお試しください。"));
-      img.src = objectUrl;
-    });
-
-    const maxSide = 384;
-    const scale = Math.min(1, maxSide / Math.max(image.naturalWidth, image.naturalHeight));
-    const width = Math.max(1, Math.round(image.naturalWidth * scale));
-    const height = Math.max(1, Math.round(image.naturalHeight * scale));
-    const canvas = document.createElement("canvas");
-    canvas.width = width;
-    canvas.height = height;
-
-    const context = canvas.getContext("2d");
-    if (!context) throw new Error("画像の変換に失敗しました。");
-
-    context.fillStyle = "#FFFFFF";
-    context.fillRect(0, 0, width, height);
-    context.drawImage(image, 0, 0, width, height);
-
-    let quality = 0.78;
-    let blob: Blob | null = null;
-
-    while (quality >= 0.42) {
-      blob = await new Promise<Blob | null>((resolve) =>
-        canvas.toBlob(resolve, "image/jpeg", quality)
-      );
-      if (blob && blob.size <= 180 * 1024) break;
-      quality -= 0.08;
-    }
-
-    if (!blob) throw new Error("画像をJPEGに変換できませんでした。");
-    if (blob.size > 220 * 1024) {
-      throw new Error("画像サイズを小さくできませんでした。別の写真をお試しください。");
-    }
-
-    return await new Promise<string>((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onload = () => {
-        if (typeof reader.result === "string") resolve(reader.result);
-        else reject(new Error("画像データを読み取れませんでした。"));
-      };
-      reader.onerror = () => reject(new Error("画像データの読み取りに失敗しました。"));
-      reader.readAsDataURL(blob);
-    });
-  } finally {
-    URL.revokeObjectURL(objectUrl);
+const shuffle = <T,>(arr: T[]): T[] => {
+  const a = [...arr];
+  for (let i = a.length - 1; i > 0; i--) {
+    const k = Math.floor(Math.random() * (i + 1));
+    [a[i], a[k]] = [a[k], a[i]];
   }
-}
-
-function getDeckSpeechKey(deckName: string) {
-  return `anki-study-language-${encodeURIComponent(deckName)}`;
-}
-
-function prioritizeWeakCards(cards: Card[]) {
-  return [...cards]
-    .sort(() => Math.random() - 0.5)
-    .sort((a, b) => {
-      const aRate =
-        (a.reviewCount || 0) > 0
-          ? (a.correctCount || 0) / (a.reviewCount || 1)
-          : 0;
-      const bRate =
-        (b.reviewCount || 0) > 0
-          ? (b.correctCount || 0) / (b.reviewCount || 1)
-          : 0;
-
-      const aPriority = (a.reviewCount || 0) === 0 ? -1 : aRate;
-      const bPriority = (b.reviewCount || 0) === 0 ? -1 : bRate;
-
-      return aPriority - bPriority;
-    });
-}
-
-const inputStyle: React.CSSProperties = {
-  width: "100%",
-  padding: "12px 14px",
-  boxSizing: "border-box",
-  marginBottom: "10px",
-  border: "1px solid #E5E5EA",
-  borderRadius: "10px",
-  fontSize: "14px",
-  outline: "none",
-  background: "#FFFFFF",
-  color: "#1D1D1F",
+  return a;
 };
-
-const primaryButtonStyle: React.CSSProperties = {
-  padding: "13px 18px",
-  background: "#1D1D1F",
-  color: "#FFFFFF",
-  border: "none",
-  borderRadius: "10px",
-  fontWeight: 600,
-  cursor: "pointer",
-};
-
-const secondaryButtonStyle: React.CSSProperties = {
-  padding: "11px 14px",
-  background: "#FFFFFF",
-  color: "#1D1D1F",
-  border: "1px solid #E5E5EA",
-  borderRadius: "10px",
-  fontWeight: 600,
-  cursor: "pointer",
-};
-
-type TimeMode = "all" | "normal" | "quick";
-type TimeWindow = 5 | 10 | "all";
-const timeFormat = (n: number | null) => n === null ? "未計測" : n <= 0 ? "0秒" : n < 60 ? `${Math.ceil(n)}秒` : n < 3600 ? `約${Math.ceil(n / 60)}分` : `約${Math.floor(Math.ceil(n / 60) / 60)}時間${Math.ceil(n / 60) % 60}分`;
-const recordSeconds = (r: StudyRecord) => r.duration;
+const dateKey = (d: Date) =>
+  `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+const todayKey = () => dateKey(new Date());
 function recordTimestamp(r: StudyRecord) {
   return r.startedAt || Date.parse(`${r.date}T${r.time || "00:00"}`) || Date.parse(r.date) || 0;
 }
-function timeRecords(records: StudyRecord[], name: string, mode: TimeMode, window: TimeWindow, scope?: "mistakes") {
-  const sorted = records.filter(r => r.deckName === name && (mode === "all" || r.analyticsMode === mode) && (!scope || r.analyticsScope === scope) && Number.isFinite(recordSeconds(r)) && Number.isFinite(r.answered) && r.answered > 0 && recordSeconds(r) > 0 && recordSeconds(r) / r.answered >= 0.2 && recordSeconds(r) / r.answered <= 120).sort((a,b) => recordTimestamp(b)-recordTimestamp(a));
-  const sample = window === "all" ? sorted : sorted.slice(0,window);
-  if (sample.length < 5) return sample;
-  const rates = sample.map(r => recordSeconds(r)/r.answered).sort((a,b)=>a-b);
-  const median = rates[Math.floor(rates.length/2)];
-  return sample.filter(r => recordSeconds(r)/r.answered >= median/4 && recordSeconds(r)/r.answered <= median*4);
+const stripUndefined = (value: unknown): unknown => {
+  if (Array.isArray(value)) return value.map(stripUndefined);
+  if (value !== null && typeof value === "object" && Object.getPrototypeOf(value) === Object.prototype) {
+    return Object.fromEntries(
+      Object.entries(value).filter(([, item]) => item !== undefined)
+        .map(([key, item]) => [key, stripUndefined(item)])
+    );
+  }
+  return value;
+};
+function parseCsv(text: string): string[][] {
+  const rows: string[][] = [];
+  let row: string[] = [], cell = "", inQuotes = false;
+  const src = text.replace(/^\uFEFF/, "");
+  for (let i = 0; i < src.length; i++) {
+    const c = src[i];
+    if (inQuotes) {
+      if (c === '"') {
+        if (src[i + 1] === '"') { cell += '"'; i++; } else inQuotes = false;
+      } else cell += c;
+    } else if (c === '"') inQuotes = true;
+    else if (c === ",") { row.push(cell); cell = ""; }
+    else if (c === "\n" || c === "\r") {
+      if (c === "\r" && src[i + 1] === "\n") i++;
+      row.push(cell); cell = "";
+      if (row.some((v) => v.trim())) rows.push(row);
+      row = [];
+    } else cell += c;
+  }
+  row.push(cell);
+  if (row.some((v) => v.trim())) rows.push(row);
+  return rows;
 }
-function timeSpeed(rows: StudyRecord[]) {
-  const count = rows.reduce((n,r)=>n+r.answered,0);
-  return rows.length >= 1 && count > 0 ? rows.reduce((n,r)=>n+recordSeconds(r),0)/count : null;
+const xpOf = (correct: number, incorrect: number) => correct * 10 + incorrect * 2;
+const levelOf = (xp: number) => Math.floor(Math.sqrt(xp / 100)) + 1;
+function fmtDuration(sec: number) {
+  const m = Math.floor(sec / 60), s = Math.round(sec % 60);
+  return m > 0 ? `${m}分${s}秒` : `${s}秒`;
 }
-function deckTimeEstimate(records: StudyRecord[], decks: Deck[], deck: Deck, mode: TimeMode, period: TimeWindow) {
-  const rows = timeRecords(records, deck.name, mode, period);
-  const speed = timeSpeed(rows);
-  if (speed !== null) return {speed, label: rows.length < 2 || rows.reduce((n,r)=>n+r.answered,0)<20 ? "暫定" : ""};
-  const peers = decks.filter(d=>d.language===deck.language && d.name!==deck.name);
-  const peerRows = peers.flatMap(d=>timeRecords(records,d.name,mode,period)).sort((a,b)=>recordTimestamp(b)-recordTimestamp(a));
-  const fallback = timeSpeed(period==="all"?peerRows:peerRows.slice(0,period));
-  return {speed:fallback,label:fallback===null?"":"同言語参考"};
+function fmtEstimate(sec: number | null) {
+  if (sec === null) return "—";
+  const m = Math.ceil(sec / 60);
+  if (m < 60) return `${m}分`;
+  return `${Math.floor(m / 60)}時間${m % 60}分`;
 }
-const estimateTime = (speed: number | null, n: number) => n === 0 ? 0 : speed === null ? null : speed*n;
-const timeBox: React.CSSProperties = {border:"1px solid #DCE5DD",borderRadius:14,padding:22,margin:"18px 0",lineHeight:1.8,display:"grid",gap:16,background:"#F5F8F5",color:"#34493B",overflowWrap:"anywhere",fontSize:13};
-function LearningTimeAnalytics({decks,records,mode,setMode,period,setPeriod,mistakes,openDeck}: {decks:Deck[];records:StudyRecord[];mode:TimeMode;setMode:(v:TimeMode)=>void;period:TimeWindow;setPeriod:(v:TimeWindow)=>void;mistakes:(d:Deck)=>number;openDeck:(d:Deck,weak:boolean)=>void}) {
- const [name,setName]=useState(""); const [count,setCount]=useState(decks[0]?.cards.length||1000); const [rounds,setRounds]=useState(1); const [daily,setDaily]=useState(25);
- const deck=decks.find(d=>d.name===name) ?? decks[0];
- const rows=deck ? timeRecords(records,deck.name,mode,period):[];
- const prediction=deck?deckTimeEstimate(records,decks,deck,mode,period):{speed:null,label:""}; const speed=prediction.speed; const weakRows=deck?timeRecords(records,deck.name,mode,period,"mistakes"):[]; const weakSpeed=timeSpeed(weakRows);
- const total=estimateTime(speed,count*rounds); const days=total===null?null:Math.ceil(total/(daily*60));
- const finish=new Date(); if(days!==null) finish.setDate(finish.getDate()+Math.max(0,days-1));
- const chronological=[...rows].reverse(); const best=rows.filter(r=>r.answered>=10 && r.correct/r.answered>=0.8).sort((a,b)=>recordSeconds(a)/a.answered-recordSeconds(b)/b.answered)[0];
- const fullDecks=decks.map(d=>({deck:d,...deckTimeEstimate(records,decks,d,mode,period)}));
- const allWords=fullDecks.reduce((n,x)=>n+x.deck.cards.length,0);
- const measuredWords=fullDecks.reduce((n,x)=>n+(x.speed===null?0:x.deck.cards.length),0);
- const measuredSeconds=fullDecks.reduce((n,x)=>n+(x.speed??0)*x.deck.cards.length,0);
 
- const field={width:"100%",padding:12,border:"1px solid #D9DCE8",borderRadius:10,background:"#F5F6FA",color:"#26324B",boxSizing:"border-box" as const,fontSize:16};
- const panel: React.CSSProperties={background:"#F5F6FA",border:"1px solid #E1E4EF",borderRadius:16,padding:18,display:"grid",gap:14};
- const action: React.CSSProperties={...secondaryButtonStyle,background:"#FFFFFF",color:"#26324B",border:"1px solid #D6D9E8",padding:"10px 14px"};
- return <section style={{...timeBox,background:"#FFFFFF",color:"#30384D",border:"1px solid #E5E7EF",padding:"clamp(16px, 4vw, 28px)",gap:22,fontSize:14,colorScheme:"light",lineHeight:1.7,marginTop:16}}>
- <header><small style={{color:"#6555AE",letterSpacing:"0.14em"}}>LEARNING OBSERVATORY</small><h2 style={{margin:"6px 0",fontSize:24,color:"#26324B"}}>学習時間の研究室</h2><p style={{margin:0,color:"#646C80"}}>全単語を1周する時間を、学習実績から自動計算。</p></header>
- <div style={{display:"flex",flexWrap:"wrap",gap:16}}><label>集計モード <select style={field} value={mode} onChange={e=>setMode(e.target.value as TimeMode)}><option value="all">すべて（旧履歴含む）</option><option value="normal">通常</option><option value="quick">Quick Challenge</option></select></label><label>期間 <select style={field} value={period} onChange={e=>setPeriod(e.target.value==="all"?"all":Number(e.target.value) as 5|10)}><option value="5">直近5回</option><option value="10">直近10回</option><option value="all">全期間</option></select></label></div>
- <label>対象デッキ<select style={field} value={deck?.name??""} onChange={e=>{setName(e.target.value);setCount(decks.find(d=>d.name===e.target.value)?.cards.length??1000)}}>{decks.map(d=><option key={d.name}>{d.name}</option>)}</select></label>
- <div style={{...panel,background:"#F4F3FA"}}><small style={{color:"#646C80"}}>{deck?.name??"対象デッキなし"} · 全単語1周</small><strong style={{fontSize:32,color:"#5145A6",lineHeight:1.25}}>{deck?timeFormat(estimateTime(speed,deck.cards.length)):"未計測"}</strong><span>{deck?.cards.length.toLocaleString()??0}語 {prediction.label&&`・${prediction.label}`}</span>{deck&&mistakes(deck)>0&&<small>苦手 {mistakes(deck)}語：{timeFormat(estimateTime(weakSpeed,mistakes(deck)))}</small>}</div>
- <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(110px,1fr))",gap:12}}>{[{label:"1問あたり",value:speed===null?"未計測":`${speed.toFixed(2)}秒`},{label:"1分あたり",value:speed===null?"未計測":`${(60/speed).toFixed(1)}回答`}].map(x=><div key={x.label} style={panel}><small>{x.label}</small><strong style={{fontSize:22,color:"#6555AE"}}>{x.value}</strong></div>)}</div>
- <small>対象デッキの有効履歴 {rows.length}回 · 苦手復習速度 {weakSpeed===null?"未計測":`${(60/weakSpeed).toFixed(1)}回答/分`}</small>
- <div style={{...panel,gap:16}}><strong>語彙量と所要時間</strong>{Array.from(new Set([100,500,1000,...(deck&&deck.cards.length>0?[deck.cards.length]:[])])).sort((a,b)=>a-b).map(n=><div key={n} style={{display:"grid",gap:6}}><div style={{display:"flex",justifyContent:"space-between",gap:8}}><span>{n.toLocaleString()}語</span><strong style={{color:"#5145A6"}}>{timeFormat(estimateTime(speed,n))}</strong></div><div style={{height:7,background:"#E1E4EF",borderRadius:8,overflow:"hidden"}}><div style={{height:"100%",width:speed===null?"0%":`${100*n/Math.max(1000,deck?.cards.length??0)}%`,background:"#9B91D5",borderRadius:8}}/></div></div>)}</div>
- <details style={{marginTop:12}}><summary style={{cursor:"pointer",fontWeight:600}}>学習時間シミュレーター</summary><div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(95px,1fr))",gap:16,marginTop:16}}>{([{label:"単語数",value:count,set:setCount,max:1000000},{label:"周回数",value:rounds,set:setRounds,max:1000},{label:"1日（分）",value:daily,set:setDaily,max:1440}]).map(f=><label key={f.label}>{f.label}<input style={field} type="number" min={1} max={f.max} value={f.value} onChange={e=>f.set(Math.min(f.max,Math.max(1,Math.floor(Number(e.target.value)||1))))}/></label>)}</div>
- <p>推定合計：<strong style={{color:"#5145A6",fontSize:22}}>{timeFormat(total)}</strong> ／ {days===null?"日数未確定":`${days}日・1日約${Math.ceil(count*rounds/Math.max(1,days))}回答・完了予定 ${finish.toLocaleDateString("ja-JP")}`}</p><small>周回完了は暗記完了ではありません。今日から毎日学習する場合の目安です。</small></details>
- <details><summary style={{cursor:"pointer",fontWeight:600}}>全デッキの1周時間（{allWords.toLocaleString()}語）</summary><div style={{padding:"16px 0",lineHeight:1.8}}><strong>{measuredWords===allWords?timeFormat(measuredSeconds):measuredWords>0?`計測可能分 ${timeFormat(measuredSeconds)}`:"未計測"}</strong><div>推定可能 {measuredWords.toLocaleString()} / {allWords.toLocaleString()}語</div>{measuredWords<allWords&&<small>未計測分は合計に含めません。</small>}</div><div style={{display:"grid",gap:12}}>{fullDecks.map(({deck:d,speed:sp,label})=><div key={d.name} style={panel}><strong>{d.name}</strong><div>{d.cards.length.toLocaleString()}語 · <strong>{timeFormat(estimateTime(sp,d.cards.length))}</strong> {label&&<small>（{label}）</small>}</div><button type="button" style={action} data-observe="時間研究室からデッキを開く" onClick={()=>openDeck(d,false)}>デッキを開く</button>{mistakes(d)>0&&<button type="button" style={action} data-observe="時間研究室から苦手を開く" onClick={()=>openDeck(d,true)}>苦手を開く</button>}</div>)}</div></details>
- <details style={{marginTop:12}}><summary style={{cursor:"pointer",fontWeight:600}}>学習速度の推移・自己ベスト</summary><p>回答/分と正答率を並べて比較。速さより理解を優先。</p>
- {chronological.length>0&&<svg role="img" aria-label="学習速度推移と正答率" viewBox="0 0 320 110" style={{width:"100%",maxHeight:180}}>{[0,1,2,3].map(i=><line key={i} x1="8" x2="312" y1={10+i*30} y2={10+i*30} stroke="#E1E4EF"/>)}{["speed","accuracy"].map(kind=><polyline key={kind} fill="none" stroke={kind==="speed"?"#A47C37":"#6555AE"} strokeWidth="2" points={chronological.map((r,i)=>`${8+304*i/Math.max(1,chronological.length-1)},${100-90*(kind==="speed"?(60*r.answered/recordSeconds(r))/Math.max(1,...chronological.map(x=>60*x.answered/recordSeconds(x))):Math.max(0,Math.min(1,r.correct/r.answered)))}`).join(" ")}/>)}</svg>}
- <small>アンバー：回答速度（期間内最大を基準）／ラベンダー：正答率（100%を基準）</small>
- <div style={{maxHeight:180,overflowY:"auto"}}>{rows.map(r=><div key={r.id}>{r.date}：{(60*r.answered/recordSeconds(r)).toFixed(1)}回答/分・正答率{(100*r.correct/r.answered).toFixed(0)}%・{r.answered}回答・実測{r.duration}秒</div>)}</div>
- <p>自己ベスト（10回答以上・正答率80%以上）：{best?`${(60*best.answered/recordSeconds(best)).toFixed(1)}回答/分`:"該当データなし"}</p>
- <p>前回と今回：{rows.length>=2?`${rows[1].duration}秒 / ${rows[1].answered}回答 → ${rows[0].duration}秒 / ${rows[0].answered}回答（実測）`:"比較データ収集中"}</p>
- <p>苦手復習速度：{weakRows.length>=2?`${(60*weakRows[1].answered/recordSeconds(weakRows[1])).toFixed(1)} → ${(60*weakRows[0].answered/recordSeconds(weakRows[0])).toFixed(1)}回答/分`:"比較データ収集中"}</p></details>
- <small style={{background:"#FBF7EE",color:"#806A45",padding:14,borderRadius:10}}>学習データと同じ studyRecords の実測時間・回答数を使用。1回から暫定推定し、履歴がない場合は同言語の参考値を表示します。旧履歴のモード・苦手区分は不明のため、該当フィルターでは除外します。</small>
- </section>;
+type DeckStats = {
+  total: number; review: number; fresh: number; learned: number;
+  mistakeWait: number; remaining: number; rate: number | null;
+  studiedToday: boolean; estimateSec: number | null; provisional: boolean;
+};
+function deckStats(deck: Deck, decks: Deck[], records: StudyRecord[]): DeckStats {
+  const now = Date.now();
+  const tk = todayKey();
+  let review = 0, fresh = 0, learned = 0, mistakeWait = 0, correct = 0, incorrect = 0;
+  for (const c of deck.cards) {
+    const rev = c.reviewCount || 0;
+    if (rev === 0) fresh++;
+    else if ((c.nextReviewAt ?? 0) <= now) review++;
+    if (c.learningStatus === "learned" || c.learningStatus === "perfect") learned++;
+    if (c.lastResult === "incorrect") mistakeWait++;
+    correct += c.correctCount || 0;
+    incorrect += c.incorrectCount || 0;
+  }
+  const remaining = review + fresh;
+  const speedOf = (rows: StudyRecord[]) => {
+    const valid = rows.filter((r) => r.answered > 0 && r.duration > 0 && r.duration / r.answered >= 0.2 && r.duration / r.answered <= 120);
+    const answered = valid.reduce((n, r) => n + r.answered, 0);
+    return answered > 0 ? valid.reduce((n, r) => n + r.duration, 0) / answered : null;
+  };
+  let speed = speedOf(records.filter((r) => r.deckName === deck.name));
+  let provisional = false;
+  if (speed === null) {
+    const peerNames = new Set(decks.filter((d) => d.language === deck.language && d.name !== deck.name).map((d) => d.name));
+    speed = speedOf(records.filter((r) => peerNames.has(r.deckName)));
+    provisional = true;
+  }
+  if (speed === null) { speed = 2.5; provisional = true; }
+  return {
+    total: deck.cards.length, review, fresh, learned, mistakeWait, remaining,
+    rate: correct + incorrect > 0 ? Math.round((correct / (correct + incorrect)) * 100) : null,
+    studiedToday: records.some((r) => r.deckName === deck.name && r.date === tk)
+      || deck.cards.some((c) => c.lastReviewedAt && dateKey(new Date(c.lastReviewedAt)) === tk),
+    estimateSec: remaining === 0 ? 0 : speed * remaining,
+    provisional,
+  };
 }
+const rateColor = (rate: number) => (rate >= 80 ? "#7FA98C" : rate >= 50 ? "#D9B96A" : "#D48CA6");
+
 export default function Page() {
   const { language } = useLanguage();
-
-  const answerLockRef = useRef(false);
-  const finishLockRef = useRef(false);
-  const studyCountsRef = useRef({ correct: 0, incorrect: 0 });
-  const deckSaveErrorsRef = useRef<string[]>([]);
-  const quickDeadlineRef = useRef<number | null>(null);
-  const quickRemainingRef = useRef(0);
-  const quickActiveStartedRef = useRef<number | null>(null);
-  const quickElapsedRef = useRef(0);
-  const quickPausedRef = useRef(false);
-  const quickModeRef = useRef<"normal" | "50" | "100" | "unlimited">("normal");
-  const finishStudyRef = useRef<() => Promise<void>>(async () => {});
-  // 学習終了フロー用: 4択のフィードバック待ち回答と、終了要求・保存状態を保持する
-  const pendingQuizAnswerRef = useRef<{ correct: boolean } | null>(null);
-  const finishAfterAnswerRef = useRef(false);
-  const lastStudyRecordRef = useRef<StudyRecord | null>(null);
-  const deckSaveQueueRef = useRef<Promise<void>>(Promise.resolve());
-  const deckSaveVersionRef = useRef(0);
-  // 保存待ちで画面を固めないためのタイムアウト付きawait（学習終了が2分以上止まる問題の対策）
-  const withTimeout = async (promise: Promise<unknown>, ms: number): Promise<boolean> => {
-    let timer: ReturnType<typeof setTimeout> | null = null;
-    try {
-      await Promise.race([
-        promise,
-        new Promise((_, reject) => { timer = setTimeout(() => reject(new Error("timeout")), ms); }),
-      ]);
-      return true;
-    } catch {
-      return false;
-    } finally {
-      if (timer) clearTimeout(timer);
-    }
-  };
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const quizFeedbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  const imageInputRef = useRef<HTMLInputElement | null>(null);
-  const cameraInputRef = useRef<HTMLInputElement | null>(null);
-
-  const editImageInputRef = useRef<HTMLInputElement | null>(null);
-  const editCameraInputRef = useRef<HTMLInputElement | null>(null);
+  const t: Labels = (L as Record<string, Labels>)[language] ?? L.en;
 
   const [authUser, setAuthUser] = useState<User | null>(null);
-  const [lifeState, setLifeState] = useState<{ xp: number; coins: number; lastStudyDate?: string } | null>(null);
-  const [themeColor, setThemeColorState] = useState<string>("#718675");
-  const [shadeCollection, setShadeCollection] = useState<ShadeEntry[]>([]);
-  const [shadeLastClaim, setShadeLastClaim] = useState<string>("");
-  const [drawnShadeId, setDrawnShadeId] = useState<string>("");
-  const [avatarAccessory, setAvatarAccessory] = useState<string>("");
   const [authReady, setAuthReady] = useState(false);
-  // 【完全版で整理】cognitive-analytics連携は型不一致でビルドを落としていたため取り外した。学習記録は studyRecords が担う。
-  const [deckQuery, setDeckQuery] = useState("");
-  const [folders, setFolders] = useState<Folder[]>([]);
-  const [decks, setDecks] = useState<Deck[]>([]);
-  const [studyRecords, setStudyRecords] = useState<StudyRecord[]>([]);
-  const [timeMode,setTimeMode]=useState<TimeMode>("all");
-  const [analyticsOpen, setAnalyticsOpen] = useState(false);
-  const [timePeriod,setTimePeriod]=useState<TimeWindow>(10);
-  const [analyticsElapsed,setAnalyticsElapsed]=useState(0);
-  const analyticsClock=useRef({last:0,active:0,scope:"all" as "all"|"mistakes"|"other",visible:true});
-
-  const [currentDeck, setCurrentDeck] = useState("");
-  const [deckOpen, setDeckOpen] = useState(false);
-  const [answerMode, setAnswerMode] = useState<"2" | "4">("2");
-  const [quizMode, setQuizMode] = useState(false);
-  const [quizDirection, setQuizDirection] = useState<"foreign-to-japanese" | "japanese-to-foreign">("foreign-to-japanese");
-  const [quizFeedback, setQuizFeedback] = useState<{ cardId: string; selected: string; correct: boolean } | null>(null);
-  const [studyStatusFilter, setStudyStatusFilter] = useState<
-    "all" | "unlearned" | "weak" | "vague" | "mistakes"
-  >("all");
-
-  const [showMistakeList, setShowMistakeList] = useState(false);
-  const [mistakeCsvScope, setMistakeCsvScope] = useState<"all" | "normal" | "quick">("all");
-  const [speechLanguage, setSpeechLanguage] = useState("zh-CN");
-
-  const [challengeMode, setChallengeMode] = useState<"normal" | "50" | "unlimited">("50");
-  const autoStartRef = useRef(false);
-  const [activeChallengeMode, setActiveChallengeMode] = useState<"normal" | "50" | "100" | "unlimited">("normal");
-  const [quickRemainingMs, setQuickRemainingMs] = useState(100000);
-  const [quickPaused, setQuickPaused] = useState(false);
-  const [studyMode, setStudyMode] = useState(false);
-  const [studyCards, setStudyCards] = useState<Card[]>([]);
-  const [studyIndex, setStudyIndex] = useState(0);
-  const [showAnswer, setShowAnswer] = useState(false);
-
-  const [studyCorrect, setStudyCorrect] = useState(0);
-  const [studyIncorrect, setStudyIncorrect] = useState(0);
-  const studyStartRef = useRef<number | null>(null);
-  const sessionIdRef = useRef<string | null>(null);
-  const sessionUidRef = useRef<string | null>(null);
-  const retryRewardRef = useRef<(() => Promise<void>) | null>(null);
-  const rewardBusyRef = useRef(false);
-  const [rewardBusy, setRewardBusy] = useState(false);
-
-  const [showSummaryModal, setShowSummaryModal] = useState(false);
-  const [finishState, setFinishState] = useState<"idle" | "saving" | "saved" | "failed">("idle");
-  const [studyRecordSaveStatus, setStudyRecordSaveStatus] = useState<"idle" | "saving" | "saved" | "failed" | "empty">("idle");
-  const [rewardSaveStatus, setRewardSaveStatus] = useState<"success" | "failed" | "skipped">("skipped");
-  const [rewardSaveMessage, setRewardSaveMessage] = useState("");
-  const [rewardEarnedXp, setRewardEarnedXp] = useState(0);
-  const [rewardEarnedCoins, setRewardEarnedCoins] = useState(0);
-  const answerHistoryRef = useRef<Array<{ card: Card; correct: boolean }>>([]);
-  const [summaryData, setSummaryData] = useState<{
-    total: number;
-    correct: number;
-    incorrect: number;
-    rate: string;
-    durationSec: number;
-    missed: Card[];
-    remembered: Card[];
-  } | null>(null);
-
-  const [duplicateDeckName, setDuplicateDeckName] = useState<string | null>(null);
-  const [duplicateBusy, setDuplicateBusy] = useState(false);
-  const duplicateLock = useRef(false);
-  const [editingDuplicateCard, setEditingDuplicateCard] = useState<{
-    deckName: string;
-    card: Card;
-  } | null>(null);
-
-  const [newDeckName, setNewDeckName] = useState("");
-  const [newDeckLanguage, setNewDeckLanguage] = useState("zh-CN");
-  const [newDeckFolderId, setNewDeckFolderId] = useState<string | null>(null);
-  const [newFolderName, setNewFolderName] = useState("");
-
-  const [coverFile, setCoverFile] = useState<File | null>(null);
-  const [coverPreview, setCoverPreview] = useState("");
-  const [uploadingCover, setUploadingCover] = useState(false);
-  const [editCoverPreview, setEditCoverPreview] = useState("");
-
-  const [showCardForm, setShowCardForm] = useState(false);
-  const [editingCardId, setEditingCardId] = useState<string | null>(null);
-  const [cardFront, setCardFront] = useState("");
-  const [cardPinyin, setCardPinyin] = useState("");
-  const [cardJapanese, setCardJapanese] = useState("");
-  const [cardExample, setCardExample] = useState("");
-  const [cardExampleJapanese, setCardExampleJapanese] = useState("");
-
-  const [cardSearch, setCardSearch] = useState("");
-  const [cardListLimit, setCardListLimit] = useState(100);
-  useEffect(() => { setCardListLimit(100); }, [currentDeck]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
-  const [loadAttempt, setLoadAttempt] = useState(0);
+  const [decks, setDecks] = useState<Deck[]>([]);
+  const [folders, setFolders] = useState<Folder[]>([]);
+  const [records, setRecords] = useState<StudyRecord[]>([]);
+  const [view, setView] = useState<View>("home");
+  const [selectedLang, setSelectedLang] = useState("");
+  const [extraLangs, setExtraLangs] = useState<string[]>([]);
+  const [query, setQuery] = useState("");
+  const [reorderMode, setReorderMode] = useState(false);
+  const [currentDeckName, setCurrentDeckName] = useState("");
+  const [format, setFormat] = useState<Format>("choice");
+  const [message, setMessage] = useState("");
 
+  // new deck / rename
+  const [showNewDeck, setShowNewDeck] = useState(false);
+  const [newDeckName, setNewDeckName] = useState("");
+  const [newDeckLang, setNewDeckLang] = useState("en-US");
+  const [renameValue, setRenameValue] = useState<string | null>(null);
+  const [addLangValue, setAddLangValue] = useState("fr-FR");
 
-  const tx = (key: string) => {
-    const ja: Record<string, string> = {
-      "deck.back": "デッキ一覧",
-      "deck.cards": "語",
-      "deck.start": "学習開始",
-      "deck.csv": "CSVインポート",
-      "deck.addWord": "単語を追加",
-      "deck.editWord": "単語を編集",
-      "deck.word": "単語 *",
-      "deck.reading": "ピンイン・読み方",
-      "deck.translation": "日本語訳",
-      "deck.example": "例文",
-      "deck.exampleTranslation": "例文の日本語訳",
-      "deck.save": "保存",
-      "deck.list": "単語一覧",
-      "deck.search": "単語を検索",
-      "deck.empty": "まだ単語がありません",
-      "deck.edit": "編集",
-      "deck.delete": "削除",
-      "deck.manage": "暗記デッキ管理",
-      "deck.description": "フォルダや単語デッキを整理して、学習を始めましょう。",
-      "deck.new": "新しいデッキ作成",
-      "deck.exampleName": "例：HSK6",
-      "deck.noFolder": "フォルダなし",
-      "deck.create": "作成",
-      "folder.uncategorized": "未分類",
-      "folder.new": "新しいフォルダ",
-      "folder.example": "例：中国語",
-      "folder.create": "フォルダ作成",
-      "folder.move": "フォルダへ移動",
-      "common.cancel": "キャンセル",
-      "study.quit": "学習をやめる",
-      "study.correct": "正解",
-      "study.incorrect": "不正解",
-      "study.answered": "回答",
-      "study.tap": "タップして答えを見る",
-      "study.noReading": "読み方なし",
-      "study.noTranslation": "日本語訳なし",
-      "alert.deckName": "デッキ名を入力してください",
-      "alert.deckDuplicate": "同じ名前のデッキがあります",
-      "alert.deckCreated": "デッキを作成しました",
-      "alert.deckSaveFailed": "デッキの保存に失敗しました",
-      "alert.deckDeleteConfirm": "「{name}」を削除しますか？",
-      "alert.deckDeleteFailed": "デッキの削除に失敗しました",
-      "alert.folderName": "フォルダ名を入力してください",
-      "alert.folderCreated": "フォルダを作成しました",
-      "alert.folderSaveFailed": "フォルダの保存に失敗しました",
-      "alert.folderDeleteConfirm": "このフォルダを削除しますか？",
-      "alert.folderDeleteFailed": "フォルダの削除に失敗しました",
-      "alert.deckMoveFailed": "デッキの移動に失敗しました",
-      "alert.csvReadFailed": "CSVを読み込めませんでした",
-      "alert.csvEmpty": "CSVにデータがありません",
-      "alert.wordReadFailed": "単語を読み込めませんでした",
-      "alert.deckNotFound": "デッキが見つかりません",
-      "alert.csvImported": "{count}語をインポートしました",
-      "alert.wordRequired": "単語を入力してください",
-      "alert.currentDeckMissing": "現在のデッキが見つかりません",
-      "alert.duplicateWord": "「{word}」はすでに存在します。それでも追加しますか？",
-      "alert.wordSaveFailed": "単語の保存に失敗しました。",
-      "alert.wordDeleteConfirm": "「{word}」を削除しますか？",
-      "alert.wordDeleteFailed": "単語の削除に失敗しました",
-      "alert.noWords": "単語がありません",
-      "alert.studyRecordSaveFailed": "学習記録の保存に失敗しました",
-      "color.title": "カラー選択",
-    };
-    return ja[key] || key;
-  };
+  // study session
+  const [queue, setQueue] = useState<Card[]>([]);
+  const [index, setIndex] = useState(0);
+  const [choices, setChoices] = useState<string[]>([]);
+  const [feedback, setFeedback] = useState<{ selected: string; correct: boolean } | null>(null);
+  const [revealed, setRevealed] = useState(false);
+  const [sessionMode, setSessionMode] = useState<Mode>("round");
+  const [sessionBlock, setSessionBlock] = useState<number | null>(null);
+  const [correctCount, setCorrectCount] = useState(0);
+  const [incorrectCount, setIncorrectCount] = useState(0);
+  const [remainingSec, setRemainingSec] = useState(50);
+  const [result, setResult] = useState<{ answered: number; correct: number; incorrect: number; durationSec: number; xp: number } | null>(null);
+  const lockRef = useRef(false);
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const startRef = useRef(0);
+  const countsRef = useRef({ correct: 0, incorrect: 0 });
+  const deckDirtyRef = useRef<Deck | null>(null);
+  const saveQueueRef = useRef<Promise<void>>(Promise.resolve());
+  const finishedRef = useRef(false);
 
-  useEffect(() => {
-    return onAuthStateChanged(auth, (user) => {
-      setAuthUser(user);
-      setAuthReady(true);
-    });
-  }, []);
+  // CSV import
+  const [csvDest, setCsvDest] = useState("__new__");
+  const [csvLang, setCsvLang] = useState("en-US");
+  const [csvFiles, setCsvFiles] = useState<File[]>([]);
+  const [csvBusy, setCsvBusy] = useState(false);
 
-  useEffect(() => {
-    const saved = localStorage.getItem("anki-theme-color");
-    if (saved && /^#[0-9a-fA-F]{6}$/.test(saved)) setThemeColorState(saved);
-  }, []);
+  // JSON replace / add / backup / restore
+  const [replacePreview, setReplacePreview] = useState<ReplacePlan | null>(null);
+  const [replaceBackupDone, setReplaceBackupDone] = useState(false);
+  const [replaceConfirmed, setReplaceConfirmed] = useState(false);
+  const [replaceBusy, setReplaceBusy] = useState(false);
+  const [dupMode, setDupMode] = useState<"rename" | "skip">("rename");
+  const [addPreview, setAddPreview] = useState<ReplacePlan | null>(null);
+  const [addConfirmed, setAddConfirmed] = useState(false);
+  const [addBusy, setAddBusy] = useState(false);
+  const [restorePreview, setRestorePreview] = useState<BackupData | null>(null);
+  const [restoreBackupDone, setRestoreBackupDone] = useState(false);
+  const [restoreConfirmed, setRestoreConfirmed] = useState(false);
+  const [restoreBusy, setRestoreBusy] = useState(false);
+  const [restoreError, setRestoreError] = useState("");
+  const [lastBackupAt, setLastBackupAt] = useState<string | null>(null);
 
+  useEffect(() => onAuthStateChanged(auth, (user) => { setAuthUser(user); setAuthReady(true); }), []);
   useEffect(() => {
     try {
-      const raw = localStorage.getItem("anki-shade-collection");
-      if (raw) {
-        const parsed = JSON.parse(raw) as ShadeEntry[];
-        if (Array.isArray(parsed)) {
-          setShadeCollection(parsed.filter((e) => e && typeof e.id === "string" && typeof e.date === "string"));
-        }
-      }
-      setShadeLastClaim(localStorage.getItem("anki-shade-last-claim") || "");
-      setAvatarAccessory(localStorage.getItem("anki-avatar-accessory") || "");
-    } catch {
-      // 読み込みに失敗しても学習機能には影響させない
-    }
+      const saved = JSON.parse(localStorage.getItem("anki-extra-languages") || "[]") as string[];
+      if (Array.isArray(saved)) setExtraLangs(saved.filter((c) => typeof c === "string"));
+    } catch {}
+    document.documentElement.style.setProperty("--anki-theme-color", "#718675");
+    try { setLastBackupAt(localStorage.getItem("anki-last-backup-at")); } catch {}
   }, []);
 
   useEffect(() => {
-    if (!authUser) {
-      setLifeState(null);
-      return;
-    }
+    if (!authReady) return;
+    if (!authUser) { setLoading(false); setDecks([]); setRecords([]); return; }
     let cancelled = false;
     (async () => {
+      setLoading(true); setLoadError("");
       try {
-        const snap = await getDoc(doc(db, "users", authUser.uid, "ankiLife", "state"));
-        if (cancelled) return;
-        setLifeState(
-          snap.exists()
-            ? {
-                xp: Number(snap.data()?.xp || 0),
-                coins: Number(snap.data()?.coins || 0),
-                lastStudyDate: typeof snap.data()?.lastStudyDate === "string" ? snap.data()?.lastStudyDate : undefined,
-              }
-            : { xp: 0, coins: 0 }
-        );
-      } catch (error) {
-        console.error("XP読み込みエラー:", error);
-        if (!cancelled) setLifeState(null);
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [authUser]);
-
-  const applyThemeColor = (color: string) => {
-    try {
-      localStorage.setItem("anki-theme-color", color);
-    } catch {
-      // 保存できなくても即時反映は行う
-    }
-    document.documentElement.style.setProperty("--anki-theme-color", color);
-    setThemeColorState(color);
-  };
-
-  const claimDailyShade = () => {
-    const today = localTodayString();
-    if (shadeLastClaim === today) return;
-    const ownedIds = new Set(shadeCollection.map((e) => e.id));
-    const unowned = shadePool.filter((s) => !ownedIds.has(s.id));
-    const candidates = unowned.length > 0 ? unowned : [...shadePool];
-    const picked = candidates[Math.floor(Math.random() * candidates.length)];
-    const nextCollection = [...shadeCollection, { id: picked.id, date: today }];
-    setShadeCollection(nextCollection);
-    setShadeLastClaim(today);
-    setDrawnShadeId(picked.id);
-    try {
-      localStorage.setItem("anki-shade-collection", JSON.stringify(nextCollection));
-      localStorage.setItem("anki-shade-last-claim", today);
-    } catch {
-      // 保存できなくても今回の表示は行う
-    }
-  };
-
-  const equipAccessory = (emoji: string) => {
-    setAvatarAccessory(emoji);
-    try {
-      if (emoji) {
-        localStorage.setItem("anki-avatar-accessory", emoji);
-      } else {
-        localStorage.removeItem("anki-avatar-accessory");
-      }
-    } catch {
-      // 保存できなくても今回の表示は行う
-    }
-    window.dispatchEvent(new Event("anki-accessory-changed"));
-  };
-
-  useEffect(() => {
-    let cancelled = false;
-    const loadData = async () => {
-      setLoading(true);
-      setLoadError("");
-      try {
-        const folderSnapshot = await getDocs(collection(db, "folders"));
-        const loadedFolders: Folder[] = folderSnapshot.docs.map((item, index) => ({
-          id: item.id,
-          name: item.data().name || item.id,
-          order: item.data().order ?? index,
+        const folderSnap = await getDocs(collection(db, "folders"));
+        const loadedFolders: Folder[] = folderSnap.docs.map((item, i) => ({
+          id: item.id, name: item.data().name || item.id, order: item.data().order ?? i,
         }));
-
-        if (!loadedFolders.some((folder) => ["フランス語", "🇫🇷 フランス語", "French", "Français"].includes(folder.name.trim()))) {
-          const folder: Folder = { id: "language-fr-FR", name: "フランス語", order: Math.max(-1, ...loadedFolders.map(f => f.order ?? 0)) + 1 };
-          try {
-            const ref = doc(db, "folders", folder.id);
-            await runTransaction(db, async transaction => {
-              const existing = await transaction.get(ref);
-              if (!existing.exists()) transaction.set(ref, folder);
-            });
-            loadedFolders.push(folder);
-          } catch (error) {
-            console.error("フランス語フォルダ作成エラー:", error);
-          }
-        }
-        loadedFolders.sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
-        if (cancelled) return;
-        setFolders(loadedFolders);
-
-        const deckSnapshot = await getDocs(collection(db, "decks"));
-        const loadedDecks: Deck[] = deckSnapshot.docs.map((item, index) => {
+        const deckSnap = await getDocs(collection(db, "decks"));
+        const loadedDecks: Deck[] = deckSnap.docs.map((item, i) => {
           const data = item.data();
-
           return {
             name: data.name || item.id,
             language: data.language || "zh-CN",
-            cards: Array.isArray(data.cards)
-              ? data.cards.map((card: Partial<Card>) => ({
-                  id: card.id || createId(),
-                  front: card.front || "",
-                  pinyin: card.pinyin || "",
-                  japanese: card.japanese || "",
-                  example: card.example || "",
-                  exampleJapanese: card.exampleJapanese || "",
-                  reviewCount: Number(card.reviewCount || 0),
-                  correctCount: Number(card.correctCount || 0),
-                  incorrectCount: Number(card.incorrectCount || 0),
-                  normalIncorrectCount: card.normalIncorrectCount === undefined ? undefined : Number(card.normalIncorrectCount || 0),
-                  quickIncorrectCount: card.quickIncorrectCount === undefined ? undefined : Number(card.quickIncorrectCount || 0),
-                  correctStreak: Number(card.correctStreak || 0),
-                  lastReviewedAt: Number(card.lastReviewedAt || 0),
-                  ...(card.lastResult === "correct" || card.lastResult === "incorrect"
-                    ? { lastResult: card.lastResult }
-                    : {}),
-                  ...(card.learningStatus
-                    ? { learningStatus: card.learningStatus }
-                    : {}),
-                  nextReviewAt: card.nextReviewAt ?? null,
-                }))
-              : [],
+            cards: Array.isArray(data.cards) ? data.cards.map((card: Partial<Card>) => ({
+              id: card.id || createId(),
+              front: card.front || "", pinyin: card.pinyin || "",
+              japanese: card.japanese || "", example: card.example || "",
+              exampleJapanese: card.exampleJapanese || "",
+              reviewCount: Number(card.reviewCount || 0),
+              correctCount: Number(card.correctCount || 0),
+              incorrectCount: Number(card.incorrectCount || 0),
+              normalIncorrectCount: card.normalIncorrectCount === undefined ? undefined : Number(card.normalIncorrectCount || 0),
+              quickIncorrectCount: card.quickIncorrectCount === undefined ? undefined : Number(card.quickIncorrectCount || 0),
+              correctStreak: Number(card.correctStreak || 0),
+              lastReviewedAt: Number(card.lastReviewedAt || 0),
+              ...(card.lastResult === "correct" || card.lastResult === "incorrect" ? { lastResult: card.lastResult } : {}),
+              ...(card.learningStatus ? { learningStatus: card.learningStatus } : {}),
+              nextReviewAt: card.nextReviewAt ?? null,
+            })) : [],
             folderId: data.folderId ?? null,
             coverImageUrl: data.coverImageUrl || "",
-            order: data.order ?? index,
+            order: data.order ?? i,
           };
         });
-
-        if (cancelled) return;
-        setDecks(loadedDecks);
-
-        if (loadedDecks.length > 0) {
-          setCurrentDeck(loadedDecks[0].name);
-        }
-
-        const recordSnapshot = await getDocs(collection(db, "studyRecords"));
-
-        const loadedRecords: StudyRecord[] = recordSnapshot.docs.map((item) => {
+        loadedDecks.sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
+        const recordSnap = await getDocs(collection(db, "studyRecords"));
+        const loadedRecords: StudyRecord[] = recordSnap.docs.map((item) => {
           const data = item.data();
-
           return {
-            id: item.id,
-            date: data.date || "",
-            time: data.time || "",
-            startedAt: Number(data.startedAt || 0),
-            deckName: data.deckName || "",
-            answered: Number(data.answered || 0),
-            correct: Number(data.correct || 0),
-            incorrect: Number(data.incorrect || 0),
-            duration: Number(data.duration || 0),
-            ...(data.analyticsMode === "normal" || data.analyticsMode === "quick" ? {analyticsMode:data.analyticsMode} : {}),
-            ...(data.analyticsScope === "all" || data.analyticsScope === "mistakes" || data.analyticsScope === "other" ? {analyticsScope:data.analyticsScope} : {}),
-            ...(typeof data.activeAnswerSeconds === "number" ? {activeAnswerSeconds:data.activeAnswerSeconds} : {}),
+            id: item.id, date: data.date || "", time: data.time || "",
+            startedAt: Number(data.startedAt || 0), deckName: data.deckName || "",
+            answered: Number(data.answered || 0), correct: Number(data.correct || 0),
+            incorrect: Number(data.incorrect || 0), duration: Number(data.duration || 0),
+            ...(data.analyticsMode === "normal" || data.analyticsMode === "quick" ? { analyticsMode: data.analyticsMode } : {}),
+            ...(data.analyticsScope === "all" || data.analyticsScope === "mistakes" || data.analyticsScope === "other" ? { analyticsScope: data.analyticsScope } : {}),
+            ...(typeof data.activeAnswerSeconds === "number" ? { activeAnswerSeconds: data.activeAnswerSeconds } : {}),
           };
         });
-
-        loadedRecords.sort((a, b) => recordTimestamp(b)-recordTimestamp(a));
-        if (!cancelled) setStudyRecords(loadedRecords);
+        loadedRecords.sort((a, b) => recordTimestamp(b) - recordTimestamp(a));
+        if (cancelled) return;
+        setFolders(loadedFolders);
+        setDecks(loadedDecks);
+        setRecords(loadedRecords);
+        if (loadedDecks.length > 0) setSelectedLang((prev) => prev || loadedDecks[0].language);
       } catch (error) {
         console.error("Firestore読み込みエラー:", error);
         if (!cancelled) setLoadError(error instanceof Error ? error.message : String(error));
       } finally {
         if (!cancelled) setLoading(false);
       }
-    };
-
-    if (authReady && authUser) void loadData();
-    else if (authReady) {
-      setLoading(false);
-      setLoadError("");
-      setDecks([]);
-      setFolders([]);
-      setStudyRecords([]);
-    }
+    })();
     return () => { cancelled = true; };
-  }, [authReady, authUser, loadAttempt]);
-
-  useEffect(() => {
-    answerLockRef.current = false;
-  }, [studyIndex]);
-
-  useEffect(() => {
-    return () => {
-      if (coverPreview) URL.revokeObjectURL(coverPreview);
-    };
-  }, [coverPreview]);
-
-  useEffect(() => {
-    const deck = decks.find((item) => item.name === currentDeck);
-    if (!deck || !deckOpen) return;
-
-    let savedLanguage = "";
-
-    try {
-      savedLanguage = localStorage.getItem(getDeckSpeechKey(deck.name)) || "";
-    } catch {}
-
-    const validLanguage = languageOptions.some(([code]) => code === savedLanguage);
-    setSpeechLanguage(validLanguage ? savedLanguage : deck.language);
-  }, [currentDeck, deckOpen, decks]);
-
-  const changeSpeechLanguage = (value: string) => {
-    setSpeechLanguage(value);
-
-    try {
-      localStorage.setItem(getDeckSpeechKey(currentDeck), value);
-    } catch {}
-
-    if ("speechSynthesis" in window) {
-      window.speechSynthesis.cancel();
-    }
-  };
-
-
-  const speakWord = (word: string) => {
-    if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
-
-    window.speechSynthesis.cancel();
-
-    const utterance = new SpeechSynthesisUtterance(word);
-    let rate = 0.8;
-
-    try {
-      const storedRate = Number(localStorage.getItem("anki-speech-rate") ?? "0.8");
-
-      if (Number.isFinite(storedRate) && storedRate >= 0.5 && storedRate <= 2) {
-        rate = storedRate;
-      }
-    } catch {}
-
-    utterance.lang = speechLanguage || "zh-CN";
-    utterance.rate = rate;
-    window.speechSynthesis.speak(utterance);
-  };
-
-  useEffect(() => {
-    if (!studyMode) return;
-
-    const card = studyCards[studyIndex];
-    if (!card) return;
-
-    let autoReadEnabled = true;
-
-    try {
-      autoReadEnabled = localStorage.getItem("anki-auto-read") !== "false";
-    } catch {}
-
-    if (!autoReadEnabled) return;
-
-    speakWord(card.front);
-
-    return () => {
-      if ("speechSynthesis" in window) {
-        window.speechSynthesis.cancel();
-      }
-    };
-  }, [studyMode, studyIndex, studyCards, speechLanguage]);
-
-  // Firestoreはundefinedを保存できない。旧カードの任意フィールドを安全に除去する。
-  const stripUndefined = (value: unknown): unknown => {
-    if (Array.isArray(value)) return value.map(stripUndefined);
-    if (value !== null && typeof value === "object" && Object.getPrototypeOf(value) === Object.prototype) {
-      return Object.fromEntries(
-        Object.entries(value).filter(([, item]) => item !== undefined)
-          .map(([key, item]) => [key, stripUndefined(item)])
-      );
-    }
-    return value;
-  };
+  }, [authReady, authUser]);
 
   const persistDeck = async (deck: Deck) => {
     await setDoc(doc(db, "decks", deck.name), stripUndefined(deck) as Deck);
   };
-
-  const persistFolder = async (folder: Folder) => {
-    await setDoc(doc(db, "folders", folder.id), folder);
+  const queueDeckSave = (deck: Deck) => {
+    deckDirtyRef.current = deck;
+    saveQueueRef.current = saveQueueRef.current.then(async () => {
+      const target = deckDirtyRef.current;
+      if (!target) return;
+      deckDirtyRef.current = null;
+      try { await persistDeck(target); } catch (e) { console.error("デッキ保存エラー:", e); }
+    });
   };
 
-  const updateDeckState = (updatedDeck: Deck) => {
-    setDecks((previous) =>
-      previous.map((item) =>
-        item.name === updatedDeck.name ? updatedDeck : item
-      )
-    );
-  };
+  const currentDeck = decks.find((d) => d.name === currentDeckName) ?? null;
+  const totalWords = decks.reduce((n, d) => n + d.cards.length, 0);
 
-  // デッキ内重複検出用のヘルパー関数
-  const getDuplicateCardGroups = (deckName: string | null): DuplicateCardGroup[] => {
-    const map = new Map<string, { deckName: string; card: Card }[]>();
-
-    for (const deck of decks.filter((item) => item.name === deckName)) {
-      for (const card of deck.cards) {
-        const key = (card.front ?? "").normalize("NFC").trim().replace(/\s+/g, " ").toLowerCase();
-        if (!key) continue;
-
-        if (!map.has(key)) {
-          map.set(key, []);
-        }
-        map.get(key)!.push({ deckName: deck.name, card });
-      }
+  const langGroups = useMemo(() => {
+    const map = new Map<string, Deck[]>();
+    for (const d of decks) {
+      if (!map.has(d.language)) map.set(d.language, []);
+      map.get(d.language)!.push(d);
     }
-
-    const result: DuplicateCardGroup[] = [];
-    for (const [key, items] of map.entries()) {
-      if (items.length > 1) {
-        result.push({ key, items });
-      }
-    }
-
-    return result;
-  };
-
-  const persistDuplicateChange = async (deck: Deck, cards: Card[]) => {
-    if (duplicateLock.current || deck.name !== duplicateDeckName) return;
-    duplicateLock.current = true;
-    setDuplicateBusy(true);
-    try {
-      const updatedDeck = { ...deck, cards };
-      await persistDeck(updatedDeck);
-      updateDeckState(updatedDeck);
-      setEditingDuplicateCard(null);
-    } catch (error) {
-      console.error(error);
-      alert("保存に失敗しました。もう一度お試しください。");
-    } finally {
-      duplicateLock.current = false;
-      setDuplicateBusy(false);
-    }
-  };
-
-  const deleteDuplicateCard = async (targetDeckName: string, cardId: string) => {
-    const deck = decks.find((item) => item.name === targetDeckName);
-    const card = deck?.cards.find((c) => c.id === cardId);
-    if (!deck || !card || duplicateLock.current || targetDeckName !== duplicateDeckName) return;
-    if (!confirm(`デッキ「${targetDeckName}」から「${card.front}」を削除しますか？`)) return;
-    await persistDuplicateChange(deck, deck.cards.filter((c) => c.id !== cardId));
-  };
-
-  const saveDuplicateCardEdit = async (targetDeckName: string, updatedCard: Card) => {
-    const deck = decks.find((item) => item.name === targetDeckName);
-    if (!deck || !updatedCard.front.trim()) { alert("単語を入力してください。"); return; }
-    await persistDuplicateChange(deck, deck.cards.map((c) => c.id === updatedCard.id ? {
-      ...c, front: updatedCard.front.trim(), pinyin: updatedCard.pinyin,
-      japanese: updatedCard.japanese, example: updatedCard.example,
-      exampleJapanese: updatedCard.exampleJapanese,
-    } : c));
-  };
-
-  const exactSignature = (card: Card) => JSON.stringify(
-    [card.front, card.pinyin, card.japanese, card.example, card.exampleJapanese]
-      .map((value) => (value ?? "").normalize("NFC").trim())
-  );
-  const getExactDuplicateIds = (deck: Deck) => {
-    const keep = new Map<string, Card>();
-    const remove = new Set<string>();
-    const history = (c: Card) => Math.max(c.reviewCount ?? 0, (c.correctCount ?? 0) + (c.incorrectCount ?? 0));
-    for (const card of deck.cards) {
-      if (!card.front.trim()) continue;
-      const key = exactSignature(card);
-      const previous = keep.get(key);
-      if (!previous) keep.set(key, card);
-      else if (history(card) > history(previous) || (history(card) === history(previous) && (card.lastReviewedAt ?? 0) > (previous.lastReviewedAt ?? 0))) {
-        remove.add(previous.id);
-        keep.set(key, card);
-      } else remove.add(card.id);
-    }
-    return remove;
-  };
-  const autoRemoveExactDuplicates = async () => {
-    const deck = decks.find((item) => item.name === duplicateDeckName);
-    if (!deck || duplicateLock.current) return;
-    const remove = getExactDuplicateIds(deck);
-    if (!remove.size) return;
-    if (!confirm(`「${deck.name}」内の完全一致カード ${remove.size}枚を削除しますか？ 学習履歴の多いカードを優先して残します。`)) return;
-    await persistDuplicateChange(deck, deck.cards.filter((c) => !remove.has(c.id)));
-  };
-
-  const autoRemoveSameFrontDuplicates = async () => {
-    const deck = decks.find((item) => item.name === duplicateDeckName);
-    if (!deck || duplicateLock.current) return;
-    const groups = getDuplicateCardGroups(deck.name);
-    const remove = new Set<string>();
-    const history = (c: Card) => Math.max(c.reviewCount ?? 0, (c.correctCount ?? 0) + (c.incorrectCount ?? 0));
-    for (const group of groups) {
-      const sorted = group.items.map((item) => item.card).sort((a, b) =>
-        history(b) - history(a) || (b.lastReviewedAt ?? 0) - (a.lastReviewedAt ?? 0));
-      for (const card of sorted.slice(1)) remove.add(card.id);
-    }
-    if (!remove.size) return;
-    if (!confirm(`「${deck.name}」の同じ単語を各1枚に整理します。${remove.size}枚を削除し、${deck.cards.length - remove.size}枚を残します。削除するカードの異なる意味・例文・学習履歴は失われます。実行しますか？`)) return;
-    await persistDuplicateChange(deck, deck.cards.filter((card) => !remove.has(card.id)));
-  };
-
-  const moveFolderOrder = async (index: number, direction: "up" | "down") => {
-    const targetIndex = direction === "up" ? index - 1 : index + 1;
-
-    if (targetIndex < 0 || targetIndex >= folders.length) return;
-
-    const newFolders = [...folders];
-    const temp = newFolders[index];
-
-    newFolders[index] = newFolders[targetIndex];
-    newFolders[targetIndex] = temp;
-
-    const updated = newFolders.map((folder, i) => ({
-      ...folder,
-      order: i,
+    for (const code of extraLangs) if (!map.has(code)) map.set(code, []);
+    return [...map.entries()].map(([code, list]) => ({
+      code, decks: list, words: list.reduce((n, d) => n + d.cards.length, 0),
     }));
+  }, [decks, extraLangs]);
+  const activeLang = selectedLang || langGroups[0]?.code || "";
+  const visibleDecks = (langGroups.find((g) => g.code === activeLang)?.decks ?? [])
+    .filter((d) => !query.trim() || d.name.toLowerCase().includes(query.trim().toLowerCase()));
 
-    setFolders(updated);
+  const todayStats = useMemo(() => {
+    const tk = todayKey();
+    const todays = records.filter((r) => r.date === tk);
+    const answered = todays.reduce((n, r) => n + r.answered, 0);
+    const correct = todays.reduce((n, r) => n + r.correct, 0);
+    const days = new Set(records.filter((r) => r.answered > 0).map((r) => r.date));
+    let streak = 0;
+    const cursor = new Date();
+    if (!days.has(dateKey(cursor))) cursor.setDate(cursor.getDate() - 1);
+    while (days.has(dateKey(cursor))) { streak++; cursor.setDate(cursor.getDate() - 1); }
+    return { answered, rate: answered > 0 ? Math.round((correct / answered) * 100) : 0, streak };
+  }, [records]);
+  const totalXp = records.reduce((n, r) => n + xpOf(r.correct, r.incorrect), 0);
 
+  const langName = (code: string) => {
+    if (language === "ja") return languageLabelJa(code);
     try {
-      await Promise.all(updated.map((folder) => persistFolder(folder)));
-    } catch (error) {
-      console.error("フォルダ並び替え保存エラー:", error);
-    }
+      const base = code.split("-")[0];
+      return new Intl.DisplayNames([language], { type: "language" }).of(base) ?? languageLabelJa(code);
+    } catch { return languageLabelJa(code); }
   };
 
-  const moveDeckOrder = async (
-    folderDecks: Deck[],
-    index: number,
-    direction: "up" | "down"
-  ) => {
-    const targetIndex = direction === "up" ? index - 1 : index + 1;
-
-    if (targetIndex < 0 || targetIndex >= folderDecks.length) return;
-
-    const newFolderDecks = [...folderDecks];
-    const temp = newFolderDecks[index];
-
-    newFolderDecks[index] = newFolderDecks[targetIndex];
-    newFolderDecks[targetIndex] = temp;
-
-    const updatedDecks = decks.map((deck) => {
-      const foundIndex = newFolderDecks.findIndex(
-        (item) => item.name === deck.name
-      );
-
-      if (foundIndex !== -1) {
-        return { ...deck, order: foundIndex };
-      }
-
-      return deck;
-    });
-
-    setDecks(updatedDecks);
-
+  // ---- speech ----
+  const speak = (text: string, langCode: string) => {
+    if (typeof window === "undefined" || !("speechSynthesis" in window) || !text) return;
+    window.speechSynthesis.cancel();
+    const utterance = new SpeechSynthesisUtterance(text);
+    let rate = 0.8;
     try {
-      await Promise.all(
-        newFolderDecks.map((deck, i) =>
-          persistDeck({ ...deck, order: i })
-        )
-      );
-    } catch (error) {
-      console.error("デッキ並び替え保存エラー:", error);
-    }
+      const stored = Number(localStorage.getItem("anki-speech-rate") ?? "0.8");
+      if (Number.isFinite(stored) && stored >= 0.5 && stored <= 2) rate = stored;
+    } catch {}
+    utterance.lang = langCode || "en-US";
+    utterance.rate = rate;
+    window.speechSynthesis.speak(utterance);
+  };
+  const autoRead = () => {
+    try { return localStorage.getItem("anki-auto-read") !== "false"; } catch { return true; }
   };
 
-  const selectCoverImage = (event: ChangeEvent<HTMLInputElement>) => {
-    const input = event.currentTarget;
-    const file = input.files?.[0] ?? null;
+  // ---- study engine ----
+  const currentCard = queue[index] ?? null;
 
-    if (!file) return;
-
-    if (file.type && !file.type.startsWith("image/")) {
-      alert("画像ファイルを選択してください。");
-      input.value = "";
-      return;
-    }
-
-    if (file.size > 10 * 1024 * 1024) {
-      alert("元画像は10MB以下にしてください。");
-      input.value = "";
-      return;
-    }
-
-    setCoverFile(file);
-    setCoverPreview(URL.createObjectURL(file));
-    input.value = "";
+  const makeChoices = (deck: Deck, card: Card) => {
+    const pool = [...new Set(deck.cards.map((c) => c.japanese).filter((m) => m && m !== card.japanese))];
+    return shuffle([card.japanese, ...shuffle(pool).slice(0, 3)]);
   };
 
-  const updateExistingDeckCover = async (
-    event: ChangeEvent<HTMLInputElement>
-  ) => {
-    const input = event.currentTarget;
-    const file = input.files?.item(0) ?? null;
-
-    if (!file) return;
-
-    if (file.type && !file.type.startsWith("image/")) {
-      alert("画像ファイルを選択してください。");
-      input.value = "";
-      return;
-    }
-
-    if (file.size > 10 * 1024 * 1024) {
-      alert("元画像は10MB以下にしてください。");
-      input.value = "";
-      return;
-    }
-
-    const deck = decks.find((item) => item.name === currentDeck);
-    if (!deck) {
-      input.value = "";
-      alert("更新するデッキが見つかりませんでした。");
-      return;
-    }
-
-    setUploadingCover(true);
-
-    try {
-      const coverImageUrl = await compressDeckCover(file);
-      const updatedDeck: Deck = {
-        ...deck,
-        coverImageUrl,
-      };
-
-      await persistDeck(updatedDeck);
-      updateDeckState(updatedDeck);
-      setEditCoverPreview("");
-      alert("デッキのアイコン画像を保存しました。");
-    } catch (error) {
-      console.error("デッキアイコン保存エラー:", error);
-      alert(
-        "写真を保存できませんでした。\n" +
-          (error instanceof Error ? error.message : String(error))
-      );
-    } finally {
-      input.value = "";
-      setUploadingCover(false);
-    }
-  };
-
-  const addDeck = async () => {
-    const name = newDeckName.trim();
-
-    if (!name) return alert(tx("alert.deckName"));
-
-    if (decks.some((deck) => deck.name === name)) {
-      return alert(tx("alert.deckDuplicate"));
-    }
-
-    setUploadingCover(true);
-
-    try {
-      let coverImageUrl = "";
-
-      if (coverFile) {
-        coverImageUrl = await compressDeckCover(coverFile);
-      }
-
-      const newDeck: Deck = {
-        name,
-        language: newDeckLanguage,
-        cards: [],
-        folderId: newDeckFolderId ?? (newDeckLanguage === "fr-FR" ? folders.find(f => ["フランス語", "🇫🇷 フランス語", "French", "Français"].includes(f.name.trim()))?.id ?? null : null),
-        coverImageUrl,
-        order: decks.length,
-      };
-
-      await runTransaction(db, async (transaction) => {
-        const ref = doc(db, "decks", name);
-        const existing = await transaction.get(ref);
-        if (existing.exists()) throw new Error("同じ名前のデッキがFirebaseに存在します。上書きしません。");
-        transaction.set(ref, newDeck);
-      });
-
-      setDecks((previous) => [...previous, newDeck]);
-      setCurrentDeck(name);
-      setNewDeckName("");
-      setNewDeckFolderId(null);
-      setCoverFile(null);
-      setCoverPreview("");
-
-      alert(tx("alert.deckCreated"));
-    } catch (error) {
-      console.error("デッキ作成エラー:", error);
-      alert(tx("alert.deckSaveFailed") + "\n" + String(error));
-    } finally {
-      setUploadingCover(false);
-    }
-  };
-
-  const deleteDeck = async (deckName: string) => {
-    if (!confirm(tx("alert.deckDeleteConfirm").replace("{name}", deckName))) {
-      return;
-    }
-
-    try {
-      await deleteDoc(doc(db, "decks", deckName));
-
-      const updated = decks.filter((deck) => deck.name !== deckName);
-      setDecks(updated);
-
-      if (currentDeck === deckName) {
-        setCurrentDeck(updated[0]?.name || "");
-        setDeckOpen(false);
-      }
-    } catch (error) {
-      console.error(error);
-      alert(tx("alert.deckDeleteFailed"));
-    }
-  };
-
-  const addFolder = async () => {
-    const name = newFolderName.trim();
-
-    if (!name) return alert(tx("alert.folderName"));
-
-    const folder: Folder = {
-      id: createId(),
-      name,
-      order: folders.length,
-    };
-
-    try {
-      await persistFolder(folder);
-      setFolders((previous) => [...previous, folder]);
-      setNewFolderName("");
-      alert(tx("alert.folderCreated"));
-    } catch (error) {
-      console.error(error);
-      alert(tx("alert.folderSaveFailed"));
-    }
-  };
-
-  const deleteFolder = async (folderId: string) => {
-    if (!confirm(tx("alert.folderDeleteConfirm"))) return;
-
-    try {
-      await deleteDoc(doc(db, "folders", folderId));
-
-      setFolders((previous) =>
-        previous.filter((folder) => folder.id !== folderId)
-      );
-
-      const updatedDecks = decks.map((deck) =>
-        deck.folderId === folderId
-          ? { ...deck, folderId: null }
-          : deck
-      );
-
-      setDecks(updatedDecks);
-
-      await Promise.all(updatedDecks.map((deck) => persistDeck(deck)));
-    } catch (error) {
-      console.error(error);
-      alert(tx("alert.folderDeleteFailed"));
-    }
-  };
-
-  const moveDeck = async (deckName: string, folderId: string | null) => {
-    const deck = decks.find((item) => item.name === deckName);
-    if (!deck) return;
-
-    const updatedDeck = { ...deck, folderId };
-
-    try {
-      await persistDeck(updatedDeck);
-      updateDeckState(updatedDeck);
-    } catch (error) {
-      console.error(error);
-      alert(tx("alert.deckMoveFailed"));
-    }
-  };
-
-  const importCSV = (event: ChangeEvent<HTMLInputElement>) => {
-    const file = event.currentTarget.files?.[0];
-    if (!file) return;
-
-    event.currentTarget.value = "";
-
-    const reader = new FileReader();
-
-    reader.onload = async () => {
-      try {
-        const result = reader.result;
-
-        if (typeof result !== "string") {
-          return alert(tx("alert.csvReadFailed"));
-        }
-
-        // RFC 4180形式の引用符付きCSVを解析（例文中のカンマ・改行にも対応）。
-        const parseCSV = (text: string): string[][] => {
-          const rows: string[][] = [];
-          let row: string[] = [];
-          let cell = "";
-          let quoted = false;
-          const input = text.replace(/^\uFEFF/, "");
-          for (let i = 0; i < input.length; i += 1) {
-            const ch = input[i];
-            if (ch === '"') {
-              if (quoted && input[i + 1] === '"') { cell += '"'; i += 1; }
-              else quoted = !quoted;
-            } else if (ch === "," && !quoted) {
-              row.push(cell); cell = "";
-            } else if ((ch === "\n" || ch === "\r") && !quoted) {
-              if (ch === "\r" && input[i + 1] === "\n") i += 1;
-              row.push(cell); cell = "";
-              if (row.some((value) => value.trim())) rows.push(row);
-              row = [];
-            } else {
-              cell += ch;
-            }
-          }
-          row.push(cell);
-          if (row.some((value) => value.trim())) rows.push(row);
-          return rows;
-        };
-        const parsedRows = parseCSV(result);
-        if (parsedRows.length === 0) return alert(tx("alert.csvEmpty"));
-
-        const importedCards: Card[] = [];
-        for (const parts of parsedRows) {
-          // 分析用CSVのヘッダーはカードとして読み込まない。
-          const headerCells = parts.slice(0, 5).map((value) => value.trim().toLocaleLowerCase());
-          const isEnglishHeader = headerCells[0] === "front" && headerCells[1] === "pinyin" && headerCells[2] === "japanese";
-          const isJapaneseHeader = ["外国語単語", "外国語", "単語"].includes(parts[0]?.trim() ?? "")
-            && ["国際発音記号・ハングル発音・ピンイン", "発音記号", "発音", "ipa・ハングル発音・ピンイン"].includes(parts[1]?.trim() ?? "")
-            && ["日本語", "日本語訳", "意味"].includes(parts[2]?.trim() ?? "");
-          if (isEnglishHeader || isJapaneseHeader) continue;
-          const card: Card = {
-            id: createId(),
-            front: (parts[0] || "").trim(),
-            pinyin: (parts[1] || "").trim(),
-            japanese: (parts[2] || "").trim(),
-            example: (parts[3] || "").trim(),
-            exampleJapanese: (parts[4] || "").trim(),
-            reviewCount: 0,
-            correctCount: 0,
-            incorrectCount: 0,
-            normalIncorrectCount: 0,
-            quickIncorrectCount: 0,
-            correctStreak: 0,
-            lastReviewedAt: 0,
-            learningStatus: "unlearned",
-            nextReviewAt: null,
-          };
-          if (card.front) importedCards.push(card);
-        }
-
-        if (importedCards.length === 0) {
-          return alert(tx("alert.wordReadFailed"));
-        }
-
-        const deck = decks.find((item) => item.name === currentDeck);
-
-        if (!deck) return alert(tx("alert.deckNotFound"));
-
-        const updatedDeck: Deck = {
-          ...deck,
-          cards: [...deck.cards, ...importedCards],
-        };
-
-        await persistDeck(updatedDeck);
-        updateDeckState(updatedDeck);
-
-        alert(
-          tx("alert.csvImported").replace(
-            "{count}",
-            String(importedCards.length)
-          )
-        );
-      } catch (error) {
-        console.error(error);
-        alert("CSVエラー: " + String(error));
-      }
-    };
-
-    reader.readAsText(file, "UTF-8");
-  };
-
-  const resetCardForm = () => {
-    setShowCardForm(false);
-    setEditingCardId(null);
-    setCardFront("");
-    setCardPinyin("");
-    setCardJapanese("");
-    setCardExample("");
-    setCardExampleJapanese("");
-  };
-
-  const openAddCard = () => {
-    setEditingCardId(null);
-    setCardFront("");
-    setCardPinyin("");
-    setCardJapanese("");
-    setCardExample("");
-    setCardExampleJapanese("");
-    setShowCardForm(true);
-  };
-
-  const openEditCard = (card: Card) => {
-    setEditingCardId(card.id);
-    setCardFront(card.front);
-    setCardPinyin(card.pinyin);
-    setCardJapanese(card.japanese);
-    setCardExample(card.example);
-    setCardExampleJapanese(card.exampleJapanese);
-    setShowCardForm(true);
-  };
-
-  const saveCard = async () => {
-    const front = cardFront.trim();
-
-    if (!front) return alert(tx("alert.wordRequired"));
-
-    const deck = decks.find((item) => item.name === currentDeck);
-
-    if (!deck) return alert(tx("alert.currentDeckMissing"));
-
-    let updatedCards: Card[];
-
-    if (editingCardId) {
-      updatedCards = deck.cards.map((card) =>
-        card.id === editingCardId
-          ? {
-              ...card,
-              front,
-              pinyin: cardPinyin.trim(),
-              japanese: cardJapanese.trim(),
-              example: cardExample.trim(),
-              exampleJapanese: cardExampleJapanese.trim(),
-            }
-          : card
-      );
+  const startStudy = (deck: Deck, mode: Mode, block: number | null) => {
+    let cards: Card[];
+    if (block !== null) {
+      cards = deck.cards.slice(block * 100, block * 100 + 100);
+    } else if (mode === "weak") {
+      cards = deck.cards.filter((c) =>
+        c.lastResult === "incorrect" || c.learningStatus === "weak" ||
+        (c.incorrectCount || 0) > (c.correctCount || 0));
+      if (cards.length === 0) { setMessage(t.noWeak); return; }
+      cards = shuffle(cards);
+    } else if (mode === "round") {
+      cards = [...deck.cards];
     } else {
-      const duplicate = deck.cards.some(
-        (card) =>
-          card.front.trim().toLowerCase() === front.toLowerCase()
-      );
+      cards = shuffle(deck.cards);
+    }
+    if (cards.length === 0) { setMessage(t.noDecks); return; }
+    setMessage("");
+    setCurrentDeckName(deck.name);
+    setSessionMode(mode);
+    setSessionBlock(block);
+    setQueue(cards);
+    setIndex(0);
+    setChoices(makeChoices(deck, cards[0]));
+    setFeedback(null);
+    setRevealed(false);
+    setCorrectCount(0);
+    setIncorrectCount(0);
+    countsRef.current = { correct: 0, incorrect: 0 };
+    setRemainingSec(50);
+    finishedRef.current = false;
+    lockRef.current = false;
+    startRef.current = Date.now();
+    setView("study");
+    if (autoRead()) speak(cards[0].front, deck.language);
+  };
 
-      if (
-        duplicate &&
-        !confirm(
-          tx("alert.duplicateWord").replace("{word}", front)
-        )
-      ) {
-        return;
-      }
-
-      const newCard: Card = {
-        id: createId(),
-        front,
-        pinyin: cardPinyin.trim(),
-        japanese: cardJapanese.trim(),
-        example: cardExample.trim(),
-        exampleJapanese: cardExampleJapanese.trim(),
-        reviewCount: 0,
-        correctCount: 0,
-        incorrectCount: 0,
-        lastReviewedAt: 0,
-        learningStatus: "unlearned",
-        nextReviewAt: null,
+  const finishStudy = () => {
+    if (finishedRef.current) return;
+    finishedRef.current = true;
+    if (timerRef.current) clearTimeout(timerRef.current);
+    const { correct, incorrect } = countsRef.current;
+    const answered = correct + incorrect;
+    const durationSec = Math.max(1, Math.round((Date.now() - startRef.current) / 1000));
+    setResult({ answered, correct, incorrect, durationSec, xp: xpOf(correct, incorrect) });
+    setView("result");
+    if (answered > 0 && currentDeck) {
+      const now = new Date();
+      const record: StudyRecord = {
+        id: createId(), date: dateKey(now),
+        time: `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`,
+        startedAt: startRef.current, deckName: currentDeck.name,
+        answered, correct, incorrect, duration: durationSec,
+        analyticsMode: sessionMode === "50" ? "quick" : "normal",
+        analyticsScope: sessionMode === "weak" ? "mistakes" : "all",
       };
-
-      updatedCards = [...deck.cards, newCard];
+      setRecords((prev) => [record, ...prev]);
+      void setDoc(doc(db, "studyRecords", record.id), stripUndefined(record) as StudyRecord)
+        .catch((e) => console.error("学習記録保存エラー:", e));
     }
-
-    const updatedDeck: Deck = {
-      ...deck,
-      cards: updatedCards,
-    };
-
-    try {
-      await persistDeck(updatedDeck);
-      updateDeckState(updatedDeck);
-
-      setStudyCards((previous) =>
-        previous.map(
-          (card) =>
-            updatedCards.find((item) => item.id === card.id) || card
-        )
-      );
-
-      resetCardForm();
-    } catch (error) {
-      console.error(error);
-      alert(tx("alert.wordSaveFailed") + "\n" + String(error));
-    }
+    if (deckDirtyRef.current) queueDeckSave(deckDirtyRef.current);
   };
-
-  const deleteCard = async (cardId: string) => {
-    const deck = decks.find((item) => item.name === currentDeck);
-    if (!deck) return;
-
-    const card = deck.cards.find((item) => item.id === cardId);
-    if (!card) return;
-
-    if (
-      !confirm(
-        tx("alert.wordDeleteConfirm").replace("{word}", card.front)
-      )
-    ) {
-      return;
-    }
-
-    const updatedDeck: Deck = {
-      ...deck,
-      cards: deck.cards.filter((item) => item.id !== cardId),
-    };
-
-    try {
-      await persistDeck(updatedDeck);
-      updateDeckState(updatedDeck);
-
-      setStudyCards((previous) =>
-        previous.filter((item) => item.id !== cardId)
-      );
-    } catch (error) {
-      console.error(error);
-      alert(tx("alert.wordDeleteFailed"));
-    }
-  };
-
-  // 過去のカードにはモード別履歴がないため、旧履歴は「すべて」にのみ含めます。
-  // 苦手克服の判定は既存の連続3回正解ルールを共通利用します。
-  const getMistakeCards = (deck: Deck, scope: "all" | "normal" | "quick") =>
-    deck.cards.filter((card) => {
-      if ((card.correctStreak || 0) >= 3) return false;
-      if (scope === "normal") return (card.normalIncorrectCount || 0) > 0;
-      if (scope === "quick") return (card.quickIncorrectCount || 0) > 0;
-      return (card.incorrectCount || 0) > 0 ||
-        (card.normalIncorrectCount || 0) > 0 || (card.quickIncorrectCount || 0) > 0;
-    });
-
-  // 学習結果画面から、そのセッションで不正解だったカードを5列CSVで出力する。
-  // 4択の誤答もanswerCard(false, ...)を通るため、通常学習・タイムアタックと同じように含まれる。
-  // 同じカードを複数回間違えた場合は1行にまとめ、既存のCSV列順を維持する。
-  const downloadCardsAsWeakCSV = (cards: Card[], deckName: string) => {
-    const uniqueCards = Array.from(new Map(cards.map((card) => [card.id, card])).values());
-    if (!uniqueCards.length) return alert("今回間違えた単語はありません。");
-    const csvCell = (value: string | number | undefined) => `"${String(value ?? "").replace(/"/g, '""')}"`;
-    const rows = uniqueCards.map((card) =>
-      [card.front, card.pinyin, card.japanese, card.example, card.exampleJapanese]
-        .map(csvCell).join(",")
-    );
-    const blob = new Blob(["\uFEFF", rows.join("\r\n")], { type: "text/csv;charset=utf-8;" });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = `${(deckName || "Anki").replace(/[\\/:*?"<>|]/g, "_")}-今回の苦手単語.csv`;
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
-    // 一部ブラウザでダウンロード開始前にURLが破棄されるのを避ける。
-    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-  };
-
-  const downloadMistakesCSV = (deck: Deck, analysis: boolean, scope: "all" | "normal" | "quick" = "all") => {
-    const mistakes = getMistakeCards(deck, scope);
-    if (!mistakes.length) return alert("選択した条件に復習対象の苦手単語はありません。");
-    const csvCell = (value: string | number) => `"${String(value).replace(/"/g, '""')}"`;
-    // 学習用CSVは既存と同じ5列・ヘッダーなし。分析用にはモード別回数を追記。
-    const rows = mistakes.map((card) => {
-      const basic = [card.front, card.pinyin, card.japanese, card.example, card.exampleJapanese];
-      const extra = analysis ? [card.incorrectCount || 0, card.correctCount || 0, card.reviewCount || 0, card.correctStreak || 0, card.lastReviewedAt ? new Date(card.lastReviewedAt).toISOString() : "", card.normalIncorrectCount ?? "", card.quickIncorrectCount ?? ""] : [];
-      return [...basic, ...extra].map(csvCell).join(",");
-    });
-    if (analysis) rows.unshift(["front", "pinyin", "japanese", "example", "exampleJapanese", "incorrectCount", "correctCount", "reviewCount", "correctStreak", "lastReviewedAt", "normalIncorrectCount", "quickIncorrectCount"].map(csvCell).join(","));
-    const blob = new Blob(["\uFEFF", rows.join("\r\n")], { type: "text/csv;charset=utf-8;" });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = `${deck.name.replace(/[\\/:*?"<>|]/g, "_")}-mistakes-${scope}-${analysis ? "analysis" : "study"}.csv`;
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
-    URL.revokeObjectURL(url);
-  };
-
-  const quickElapsedMs = () =>
-    quickElapsedRef.current +
-    (quickActiveStartedRef.current === null ? 0 : Date.now() - quickActiveStartedRef.current);
-
-  const pauseChallenge = () => {
-    if (quickModeRef.current === "normal" || quickPausedRef.current) return;
-    const now = Date.now();
-    if (quickDeadlineRef.current !== null) {
-      quickRemainingRef.current = Math.max(0, quickDeadlineRef.current - now);
-      quickDeadlineRef.current = null;
-      setQuickRemainingMs(quickRemainingRef.current);
-    }
-    if (quickActiveStartedRef.current !== null) {
-      quickElapsedRef.current += now - quickActiveStartedRef.current;
-      quickActiveStartedRef.current = null;
-    }
-    quickPausedRef.current = true;
-    setQuickPaused(true);
-  };
-
-  const resumeChallenge = () => {
-    if (quickModeRef.current === "normal" || !quickPausedRef.current) return;
-    quickActiveStartedRef.current = Date.now();
-    if (quickModeRef.current !== "unlimited") {
-      quickDeadlineRef.current = Date.now() + quickRemainingRef.current;
-    }
-    quickPausedRef.current = false;
-    setQuickPaused(false);
-    analyticsClock.current.last=Date.now();
-  };
+  const finishRef = useRef(finishStudy);
+  finishRef.current = finishStudy;
 
   useEffect(() => {
-    if (!studyMode || activeChallengeMode === "normal") return;
-    const tick = () => {
-      if (quickPausedRef.current || finishLockRef.current) return;
-      if (quickDeadlineRef.current !== null) {
-        const remaining = Math.max(0, quickDeadlineRef.current - Date.now());
-        setQuickRemainingMs(remaining);
-        if (remaining === 0) void finishStudyRef.current();
-      } else if (activeChallengeMode === "unlimited") {
-        setQuickRemainingMs(quickElapsedMs());
-      }
-    };
-    tick();
-    const interval = window.setInterval(tick, 200);
-    return () => window.clearInterval(interval);
-  }, [studyMode, activeChallengeMode]);
-
-  useEffect(()=>{
-    if(!studyMode || showSummaryModal) return;
-    const tick=()=>{if(!finishLockRef.current && studyStartRef.current!==null) setAnalyticsElapsed(activeChallengeMode==="normal"?(Date.now()-studyStartRef.current)/1000:quickElapsedMs()/1000);};
-    const visibility=()=>{analyticsClock.current.last=Date.now();analyticsClock.current.visible=!document.hidden;};
-    const id=window.setInterval(tick,500);document.addEventListener("visibilitychange",visibility);
-    return ()=>{window.clearInterval(id);document.removeEventListener("visibilitychange",visibility);};
-  },[studyMode,showSummaryModal,activeChallengeMode]);
-  const startStudy = (mode: "normal" | "50" | "unlimited" = challengeMode) => {
-    if (rewardBusyRef.current) return;
-    if (!authReady || !auth.currentUser) {
-      alert("XPを保存するため、ログイン状態を確認してから学習を開始してください。");
-      return;
-    }
-    answerLockRef.current = false;
-    setQuizFeedback(null);
-    if (quizFeedbackTimerRef.current) {
-      clearTimeout(quizFeedbackTimerRef.current);
-      quizFeedbackTimerRef.current = null;
-    }
-
-    const deck = decks.find((item) => item.name === currentDeck);
-
-    if (!deck || deck.cards.length === 0) {
-      return alert(tx("alert.noWords"));
-    }
-
-    const filteredCards =
-      studyStatusFilter === "all"
-        ? deck.cards
-        : studyStatusFilter === "mistakes"
-          ? getMistakeCards(deck,"all")
-        : deck.cards.filter(
-            (card) =>
-              (card.learningStatus ?? "unlearned") === studyStatusFilter
-          );
-
-    if (filteredCards.length === 0) {
-      const filterLabel =
-        studyStatusFilter === "unlearned"
-          ? "未学習"
-          : studyStatusFilter === "mistakes"
-            ? "間違えた単語"
-          : studyStatusFilter === "weak"
-            ? "苦手"
-            : studyStatusFilter === "vague"
-              ? "うろ覚え"
-              : "対象";
-      alert(`${filterLabel}のカードはありません。`);
-      return;
-    }
-
-    const prioritizedCards = prioritizeWeakCards(filteredCards);
-    const selectedCards = prioritizedCards;
-
-    finishLockRef.current = false;
-    finishAfterAnswerRef.current = false;
-    pendingQuizAnswerRef.current = null;
-    lastStudyRecordRef.current = null;
-    setFinishState("idle");
-    setStudyRecordSaveStatus("idle");
-    studyCountsRef.current = { correct: 0, incorrect: 0 };
-    deckSaveErrorsRef.current = [];
-    setRewardSaveStatus("skipped");
-    setRewardSaveMessage("");
-    setRewardEarnedXp(0);
-    setRewardEarnedCoins(0);
-    answerHistoryRef.current = [];
-    quickModeRef.current = mode;
-    setActiveChallengeMode(mode);
-    const now = Date.now();
-    const limitMs = mode === "50" ? 50000 : 0;
-    quickRemainingRef.current = limitMs;
-    quickDeadlineRef.current = limitMs ? now + limitMs : null;
-    quickActiveStartedRef.current = now;
-    quickElapsedRef.current = 0;
-    quickPausedRef.current = false;
-    setQuickPaused(false);
-    setQuickRemainingMs(limitMs);
-    setStudyCards(selectedCards);
-    setStudyIndex(0);
-    setShowAnswer(false);
-    setStudyCorrect(0);
-    setStudyIncorrect(0);
-    studyStartRef.current = now;
-    analyticsClock.current={last:now,active:0,scope:studyStatusFilter==="mistakes"||studyStatusFilter==="weak"?"mistakes":studyStatusFilter==="all"?"all":"other",visible:!document.hidden};
-    setAnalyticsElapsed(0);
-    sessionIdRef.current = createId();
-    sessionUidRef.current = auth.currentUser.uid;
-    retryRewardRef.current = null;
-    setChallengeMode(mode);
-    setShowSummaryModal(false);
-    setSummaryData(null);
-    setStudyMode(true);
-  };
-
-  // Start once on deliberate deck entry, never on summary close or data updates.
-  useEffect(() => {
-    if (!autoStartRef.current || !deckOpen || loading || !authReady || !authUser || loadError || studyMode || showSummaryModal) return;
-    autoStartRef.current = false;
-    const deck = decks.find(d => d.name === currentDeck);
-    if (deck?.cards.length) startStudy("50");
-  });
-
-  const saveStudyRecord = async (
-    correctCount: number,
-    incorrectCount: number
-  ) => {
-    const studyStartTime = studyStartRef.current;
-    const studySessionId = sessionIdRef.current;
-    if (studyStartTime === null || studySessionId === null) return;
-
-    const answered = correctCount + incorrectCount;
-    if (answered === 0) { setStudyRecordSaveStatus("empty"); return; }
-
-    const now = Date.now();
-    const dateObject = new Date(now);
-
-    const date = [
-      dateObject.getFullYear(),
-      String(dateObject.getMonth() + 1).padStart(2, "0"),
-      String(dateObject.getDate()).padStart(2, "0"),
-    ].join("-");
-
-    const time = dateObject.toLocaleTimeString(language, {
-      hour: "2-digit",
-      minute: "2-digit",
-      second: "2-digit",
-    });
-
-    const record: StudyRecord = {
-      id: studySessionId,
-      date,
-      time,
-      startedAt: studyStartTime,
-      deckName: currentDeck,
-      answered,
-      analyticsMode: quickModeRef.current === "normal" ? "normal" : "quick",
-      analyticsScope: analyticsClock.current.scope,
-      activeAnswerSeconds: analyticsClock.current.active,
-      correct: correctCount,
-      incorrect: incorrectCount,
-      duration: quickModeRef.current === "normal"
-        ? Math.max(0, Math.floor((now - studyStartTime) / 1000))
-        : Math.max(0, Math.floor(quickElapsedMs() / 1000)),
-    };
-
-    // 先に画面上の学習データへ反映する（保存待ちで記録が消えたように見せない）
-    lastStudyRecordRef.current = record;
-    setStudyRecordSaveStatus("saving");
-    setStudyRecords((previous) =>
-      [record, ...previous.filter((item) => item.id !== record.id)].sort(
-        (a, b) => recordTimestamp(b)-recordTimestamp(a)
-      )
-    );
-    const ok = await withTimeout(setDoc(doc(db, "studyRecords", record.id), stripUndefined(record) as StudyRecord), 10000);
-    if (ok) {
-      setStudyRecordSaveStatus("saved");
-    } else {
-      console.error("学習記録保存エラーまたはタイムアウト");
-      // ローカル反映は残し、結果画面から再保存できるようにする（alertで処理を止めない）
-      setStudyRecordSaveStatus("failed");
-    }
-  };
-
-  const retrySaveStudyRecord = async () => {
-    const record = lastStudyRecordRef.current;
-    if (!record) return;
-    setStudyRecordSaveStatus("saving");
-    const okRetry = await withTimeout(setDoc(doc(db, "studyRecords", record.id), stripUndefined(record) as StudyRecord), 10000);
-    setStudyRecordSaveStatus(okRetry ? "saved" : "failed");
-  };
-
-  const finishStudy = async () => {
-    if (finishLockRef.current) return;
-    finishLockRef.current = true;
-    setFinishState("saving");
-    try { await finishStudyInner(); setFinishState("saved"); }
-    catch (error) {
-      console.error("学習終了処理エラー:", error);
-      setFinishState("failed");
-      // 何が失敗しても結果画面は必ず出す（ボタンが無反応に見える状態を作らない）
-      const { correct: c, incorrect: i } = studyCountsRef.current;
-      const t = c + i;
-      setSummaryData((prev) => prev ?? {
-        total: t, correct: c, incorrect: i,
-        rate: t > 0 ? ((c / t) * 100).toFixed(1) : "0.0",
-        durationSec: 0, missed: [], remembered: [],
+    if (view !== "study" || sessionMode !== "50") return;
+    const id = setInterval(() => {
+      setRemainingSec((prev) => {
+        if (prev <= 1) { clearInterval(id); finishRef.current(); return 0; }
+        return prev - 1;
       });
-      setShowSummaryModal(true);
-    }
-  };
+    }, 1000);
+    return () => clearInterval(id);
+  }, [view, sessionMode]);
 
-  const finishStudyInner = async () => {
-    if (quickActiveStartedRef.current !== null) {
-      quickElapsedRef.current += Date.now() - quickActiveStartedRef.current;
-      quickActiveStartedRef.current = null;
-    }
-    quickDeadlineRef.current = null;
-    if ("speechSynthesis" in window) {
-      window.speechSynthesis.cancel();
-    }
-
-    await withTimeout(deckSaveQueueRef.current, 5000);
-
-    // Reactのstate反映を待たず、最後の回答まで確実に集計する。
-    const { correct: finalCorrect, incorrect: finalIncorrect } = studyCountsRef.current;
-    const total = finalCorrect + finalIncorrect;
-
-    const rate =
-      total > 0
-        ? ((finalCorrect / total) * 100).toFixed(1)
-        : "0.0";
-
-    const studyStartTime = studyStartRef.current;
-    const studySessionId = sessionIdRef.current;
-    const sessionUid = sessionUidRef.current;
-    const durationSec = quickModeRef.current === "normal"
-      ? (studyStartTime ? Math.max(0, Math.floor((Date.now() - studyStartTime) / 1000)) : 0)
-      : Math.max(0, Math.floor(quickElapsedMs() / 1000));
-
-    // 結果画面を先に出す（保存の完了を待たない）。保存状態は結果画面に表示され続ける。
-    {
-      const earlyMissed = Array.from(new Map(answerHistoryRef.current.filter((e) => !e.correct).map((e) => [e.card.id, e.card] as const)).values());
-      const earlyRemembered = Array.from(new Map(answerHistoryRef.current.filter((e) => e.correct).map((e) => [e.card.id, e.card] as const)).values());
-      setSummaryData({ total, correct: finalCorrect, incorrect: finalIncorrect, rate, durationSec, missed: earlyMissed, remembered: earlyRemembered });
-      setShowSummaryModal(true);
-    }
-    await saveStudyRecord(finalCorrect, finalIncorrect);
-    // Anki Lifeへの報酬連携
-const saveReward = async () => {
-if (rewardBusyRef.current) return;
-rewardBusyRef.current = true;
-setRewardBusy(true);
-try {
-if (sessionUid && auth.currentUser?.uid === sessionUid && studySessionId && total > 0) {
-  try {
-    const now = new Date();
-    const today = [
-      now.getFullYear(),
-      String(now.getMonth() + 1).padStart(2, "0"),
-      String(now.getDate()).padStart(2, "0"),
-    ].join("-");
-
-    const lifeStateRef = doc(
-      db,
-      "users",
-      sessionUid,
-      "ankiLife",
-      "state"
-    );
-
-    const rewardEventRef = doc(
-      db,
-      "users",
-      sessionUid,
-      "ankiLife",
-      "state",
-      "rewardEvents",
-      studySessionId
-    );
-
-    const rewardResult = await runTransaction(db, async (transaction) => {
-      const eventSnapshot = await transaction.get(rewardEventRef);
-
-      // 同じ学習セッションの二重付与を防止
-      if (eventSnapshot.exists()) return { alreadyGranted: true, xp: Number(eventSnapshot.data()?.xp || 0), coins: Number(eventSnapshot.data()?.coins || 0) };
-
-      const stateSnapshot = await transaction.get(lifeStateRef);
-      const saved = stateSnapshot.exists()
-        ? stateSnapshot.data()
-        : {};
-
-      const previousCoins = Number(saved.coins || 0);
-      const previousXp = Number(saved.xp || 0);
-      const previousSessions = Number(saved.totalSessions || 0);
-      const previousCards = Number(saved.totalCards || 0);
-
-      const sameDay = saved.lastStudyDate === today;
-      const sessionsToday = sameDay
-        ? Number(saved.sessionsToday || 0)
-        : 0;
-
-      // 何度も戻ってきたことを評価する
-      const returnBonus = sessionsToday >= 1 ? 20 : 0;
-      const earnedCoins = total * 5 + returnBonus;
-      const earnedXp = total * 10;
-
-      const nextXp = previousXp + earnedXp;
-
-      transaction.set(
-        lifeStateRef,
-        {
-          coins: previousCoins + earnedCoins,
-          xp: nextXp,
-          petName: saved.petName || "まめ",
-          petLevel: Math.floor(nextXp / 100) + 1,
-          islandLevel: Math.floor(nextXp / 500) + 1,
-          totalSessions: previousSessions + 1,
-          totalCards: previousCards + total,
-          lastStudyDate: today,
-          sessionsToday: sessionsToday + 1,
-          rewards: Array.isArray(saved.rewards) ? saved.rewards : [],
-          items: Array.isArray(saved.items) ? saved.items : [],
-          updatedAt: Date.now(),
-        },
-        { merge: true }
-      );
-
-      transaction.set(rewardEventRef, {
-        sessionId: studySessionId,
-        deckName: currentDeck,
-        answered: total,
-        correct: finalCorrect,
-        incorrect: finalIncorrect,
-        coins: earnedCoins,
-        xp: earnedXp,
-        returnBonus,
-        mode: quickModeRef.current,
-        durationSec,
-        // 回答順を保持。未回答カードは記録しない。
-        cards: answerHistoryRef.current.map(({ card, correct }, index) => ({
-          order: index + 1,
-          cardId: String(card.id ?? ""),
-          front: String(card.front ?? ""),
-          pinyin: String(card.pinyin ?? ""),
-          japanese: String(card.japanese ?? ""),
-          example: String(card.example ?? ""),
-          exampleJapanese: String(card.exampleJapanese ?? ""),
-          correct,
-        })),
-        createdAt: Date.now(),
-      });
-      return { alreadyGranted: false, xp: earnedXp, coins: earnedCoins };
-    });
-    setRewardSaveStatus("success");
-    setRewardEarnedXp(rewardResult.xp);
-    setRewardEarnedCoins(rewardResult.coins);
-    setRewardSaveMessage(rewardResult.alreadyGranted ? "この学習のXP・コインは付与済みです（二重付与なし）。" : "XP・コインを保存しました。");
-  } catch (error) {
-    console.error("Anki Life報酬付与エラー:", error);
-    setRewardSaveStatus("failed");
-    setRewardSaveMessage(`XP・コインの保存に失敗しました。Firebaseの認証・Firestoreルール・通信を確認してください。詳細: ${error instanceof Error ? error.message : String(error)}`);
-  }
-} else if (total > 0) {
-  setRewardSaveStatus("failed");
-  setRewardSaveMessage("学習開始時と同じアカウントでログインして再保存してください。セッションIDがない場合は新しい学習を開始してください。");
-}
- } finally {
-  rewardBusyRef.current = false;
-  setRewardBusy(false);
- }
-};
-retryRewardRef.current = saveReward;
-await withTimeout(saveReward(), 15000);
-if (deckSaveErrorsRef.current.length > 0) {
-  setRewardSaveMessage((previous) => `${previous} カード保存にも失敗しました: ${deckSaveErrorsRef.current[0]}`);
-}
-
-    // 4択・通常学習・タイムアタックを問わず、answerCardで不正解になったカードを
-    // セッションの苦手単語として集計する。同じカードを複数回間違えた場合は1件にまとめる。
-    const sessionMissedCards = Array.from(
-      new Map(
-        answerHistoryRef.current
-          .filter((entry) => !entry.correct)
-          .map((entry) => [entry.card.id, entry.card] as const)
-      ).values()
-    );
-    const sessionRememberedCards = Array.from(
-      new Map(
-        answerHistoryRef.current
-          .filter((entry) => entry.correct)
-          .map((entry) => [entry.card.id, entry.card] as const)
-      ).values()
-    );
-
-    setSummaryData({
-      total,
-      correct: finalCorrect,
-      incorrect: finalIncorrect,
-      rate,
-      durationSec,
-      missed: sessionMissedCards,
-      remembered: sessionRememberedCards,
-    });
-
-    setShowSummaryModal(true);
-  };
-
-  finishStudyRef.current = finishStudy;
-
-  const restartStudy = (mode: "normal" | "50" | "unlimited") => {
-    if (rewardBusyRef.current || !showSummaryModal) return;
-    if (rewardSaveStatus === "failed" && !confirm("XPが未保存です。再保存せずに次の学習を開始しますか？")) return;
-    startStudy(mode);
-  };
-
-  const closeSummaryModal = () => {
-    if (rewardBusyRef.current) return;
-    if (rewardSaveStatus === "failed" && !confirm("XPが未保存です。結果画面を閉じると再保存できなくなります。閉じますか？")) return;
-    quickDeadlineRef.current = null;
-    quickActiveStartedRef.current = null;
-    quickModeRef.current = "normal";
-    setActiveChallengeMode("normal");
-    setShowSummaryModal(false);
-    setSummaryData(null);
-    setStudyMode(false);
-    setShowAnswer(false);
-    setStudyCards([]);
-    setStudyIndex(0);
-    setStudyCorrect(0);
-    setStudyIncorrect(0);
-    studyStartRef.current = null;
-    sessionIdRef.current = null;
-    sessionUidRef.current = null;
-    retryRewardRef.current = null;
-    resetCardForm();
-  };
-
-  const updateLearningStatus = async (
-    cardId: string,
-    status: LearningStatus
-  ) => {
-    const deck = decks.find((item) => item.name === currentDeck);
-    if (!deck) return;
-
-    const selectedStatus = statusOptions.find(
-      (item) => item.value === status
-    );
-
-    const nextReviewAt = selectedStatus
-      ? Date.now() + selectedStatus.days * 24 * 60 * 60 * 1000
-      : null;
-
-    const updatedCards = deck.cards.map((card) =>
-      card.id === cardId
-        ? { ...card, learningStatus: status, nextReviewAt }
-        : card
-    );
-
-    const updatedDeck: Deck = {
-      ...deck,
-      cards: updatedCards,
-    };
-
-    updateDeckState(updatedDeck);
-
-    setStudyCards((previous) =>
-      previous.map((card) =>
-        card.id === cardId
-          ? { ...card, learningStatus: status, nextReviewAt }
-          : card
-      )
-    );
-
-    try {
-      await persistDeck(updatedDeck);
-    } catch (error) {
-      console.error("暗記レベル保存エラー:", error);
-      alert("暗記レベルを保存できませんでした。\n" + String(error));
-    }
-  };
-
-  const deleteCurrentStudyCard = async () => {
-    const card = studyCards[studyIndex];
-    if (!card) return;
-
-    if (
-      !confirm(
-        `「${card.front}」を削除しますか？\nこのカードはデッキからも削除されます。`
-      )
-    ) {
+  const advance = () => {
+    if (timerRef.current) clearTimeout(timerRef.current);
+    setFeedback(null);
+    setRevealed(false);
+    lockRef.current = false;
+    const next = index + 1;
+    if (next >= queue.length) {
+      if (sessionMode === "unlimited" || sessionMode === "50") {
+        const reshuffled = shuffle(queue);
+        setQueue(reshuffled);
+        setIndex(0);
+        if (currentDeck) setChoices(makeChoices(currentDeck, reshuffled[0]));
+        if (autoRead() && currentDeck) speak(reshuffled[0].front, currentDeck.language);
+      } else {
+        finishStudy();
+      }
       return;
     }
-
-    const deck = decks.find((item) => item.name === currentDeck);
-    if (!deck) return;
-
-    const updatedDeck: Deck = {
-      ...deck,
-      cards: deck.cards.filter((item) => item.id !== card.id),
-    };
-
-    const updatedStudyCards = studyCards.filter(
-      (item) => item.id !== card.id
-    );
-
-    try {
-      await persistDeck(updatedDeck);
-      updateDeckState(updatedDeck);
-
-      setStudyCards(updatedStudyCards);
-      setShowAnswer(false);
-      resetCardForm();
-
-      if (updatedStudyCards.length === 0) {
-        await finishStudy();
-        return;
-      }
-
-      if (studyIndex >= updatedStudyCards.length) {
-        setStudyIndex(updatedStudyCards.length - 1);
-      }
-    } catch (error) {
-      console.error(error);
-      alert("カードの削除に失敗しました。\n" + String(error));
-    }
+    setIndex(next);
+    if (currentDeck) setChoices(makeChoices(currentDeck, queue[next]));
+    if (autoRead() && currentDeck) speak(queue[next].front, currentDeck.language);
   };
 
-  const answerCard = (
-    correct: boolean,
-    learningStatus?: LearningStatus,
-    reviewDays?: number
-  ) => {
-    if (answerLockRef.current || finishLockRef.current || quickPausedRef.current) return;
-    if (quickDeadlineRef.current !== null && Date.now() >= quickDeadlineRef.current) {
-      void finishStudyRef.current();
-      return;
-    }
-
-    const currentCard = studyCards[studyIndex];
-    if (!currentCard) return;
-
-    answerLockRef.current = true;
-    setQuizFeedback(null);
-    if (quizFeedbackTimerRef.current) {
-      clearTimeout(quizFeedbackTimerRef.current);
-      quizFeedbackTimerRef.current = null;
-    }
-
-    const analyticsNow=Date.now();
-    if(analyticsClock.current.visible) analyticsClock.current.active+=Math.min(60,Math.max(0,(analyticsNow-analyticsClock.current.last)/1000));
-    analyticsClock.current.last=analyticsNow;
-    answerHistoryRef.current.push({ card: currentCard, correct });
-
-    const nextCorrect = studyCountsRef.current.correct + (correct ? 1 : 0);
-    const nextIncorrect = studyCountsRef.current.incorrect + (correct ? 0 : 1);
-    studyCountsRef.current = { correct: nextCorrect, incorrect: nextIncorrect };
-
-    setStudyCorrect(nextCorrect);
-    setStudyIncorrect(nextIncorrect);
-
+  const answer = (correct: boolean, selected: string) => {
+    if (lockRef.current || !currentCard || !currentDeck) return;
+    lockRef.current = true;
+    if (correct) { countsRef.current.correct++; setCorrectCount(countsRef.current.correct); }
+    else { countsRef.current.incorrect++; setIncorrectCount(countsRef.current.incorrect); }
+    setFeedback({ selected, correct });
+    setRevealed(true);
     const now = Date.now();
-
     const updatedCard: Card = {
       ...currentCard,
       reviewCount: (currentCard.reviewCount || 0) + 1,
-      correctCount:
-        (currentCard.correctCount || 0) + (correct ? 1 : 0),
-      incorrectCount:
-        (currentCard.incorrectCount || 0) + (correct ? 0 : 1),
-      normalIncorrectCount: (currentCard.normalIncorrectCount || 0) + (!correct && quickModeRef.current === "normal" ? 1 : 0),
-      quickIncorrectCount: (currentCard.quickIncorrectCount || 0) + (!correct && quickModeRef.current !== "normal" ? 1 : 0),
+      correctCount: (currentCard.correctCount || 0) + (correct ? 1 : 0),
+      incorrectCount: (currentCard.incorrectCount || 0) + (correct ? 0 : 1),
       correctStreak: correct ? (currentCard.correctStreak || 0) + 1 : 0,
       lastReviewedAt: now,
       lastResult: correct ? "correct" : "incorrect",
-      learningStatus: learningStatus ?? currentCard.learningStatus,
-      nextReviewAt:
-        reviewDays !== undefined
-          ? now + reviewDays * 24 * 60 * 60 * 1000
-          : currentCard.nextReviewAt ?? null,
+      learningStatus: correct
+        ? ((currentCard.correctStreak || 0) + 1 >= 3 ? "perfect" : "learned")
+        : "weak",
+      nextReviewAt: now + (correct ? 5 : 1) * 24 * 60 * 60 * 1000,
     };
+    const updatedDeck: Deck = {
+      ...currentDeck,
+      cards: currentDeck.cards.map((c) => (c.id === updatedCard.id ? updatedCard : c)),
+    };
+    setDecks((prev) => prev.map((d) => (d.name === updatedDeck.name ? updatedDeck : d)));
+    setQueue((prev) => prev.map((c, i) => (i === index ? updatedCard : c)));
+    queueDeckSave(updatedDeck);
+    if (autoRead()) speak(currentCard.example || currentCard.front, currentDeck.language);
+    timerRef.current = setTimeout(advance, correct ? 1000 : 2500);
+  };
 
-    const updatedStudyCards = studyCards.map((card, index) =>
-      index === studyIndex ? updatedCard : card
-    );
+  // ---- deck CRUD ----
+  const createDeck = async () => {
+    const name = newDeckName.trim().replace(/\//g, "／");
+    if (!name) return;
+    if (decks.some((d) => d.name === name)) { setMessage(`「${name}」`); return; }
+    const deck: Deck = { name, language: newDeckLang, cards: [], folderId: null, coverImageUrl: "", order: decks.length };
+    try {
+      await persistDeck(deck);
+      setDecks((prev) => [...prev, deck]);
+      setSelectedLang(newDeckLang);
+      setNewDeckName("");
+      setShowNewDeck(false);
+      setMessage("");
+    } catch (e) { setMessage(e instanceof Error ? e.message : String(e)); }
+  };
 
-    setStudyCards(updatedStudyCards);
+  const renameDeck = async (deck: Deck) => {
+    const name = (renameValue ?? "").trim().replace(/\//g, "／");
+    if (!name || name === deck.name) { setRenameValue(null); return; }
+    if (decks.some((d) => d.name === name)) { setMessage(`「${name}」`); return; }
+    const renamed: Deck = { ...deck, name };
+    try {
+      await persistDeck(renamed);
+      await deleteDoc(doc(db, "decks", deck.name));
+      setDecks((prev) => prev.map((d) => (d.name === deck.name ? renamed : d)));
+      setCurrentDeckName(name);
+      setRenameValue(null);
+    } catch (e) { setMessage(e instanceof Error ? e.message : String(e)); }
+  };
 
-    const deck = decks.find((item) => item.name === currentDeck);
+  const deleteDeck = async (deck: Deck) => {
+    if (!confirm(`「${deck.name}」${t.deleteDeck}?`)) return;
+    downloadFullBackup();
+    try {
+      await deleteDoc(doc(db, "decks", deck.name));
+      setDecks((prev) => prev.filter((d) => d.name !== deck.name));
+      setView("home");
+    } catch (e) { setMessage(e instanceof Error ? e.message : String(e)); }
+  };
 
-    if (deck) {
-      const updatedDeck: Deck = {
-        ...deck,
-        cards: deck.cards.map((card) =>
-          card.id === updatedCard.id ? updatedCard : card
-        ),
-      };
+  const moveDeck = async (deck: Deck, dir: -1 | 1) => {
+    const list = langGroups.find((g) => g.code === activeLang)?.decks ?? [];
+    const i = list.findIndex((d) => d.name === deck.name);
+    const k = i + dir;
+    if (i < 0 || k < 0 || k >= list.length) return;
+    const other = list[k];
+    const a: Deck = { ...deck, order: other.order ?? k };
+    const b: Deck = { ...other, order: deck.order ?? i };
+    setDecks((prev) => prev.map((d) => (d.name === a.name ? a : d.name === b.name ? b : d))
+      .sort((x, y) => (x.order ?? 0) - (y.order ?? 0)));
+    try { await persistDeck(a); await persistDeck(b); } catch (e) { console.error(e); }
+  };
 
-      updateDeckState(updatedDeck);
+  const addLanguage = () => {
+    if (!extraLangs.includes(addLangValue) && !decks.some((d) => d.language === addLangValue)) {
+      const next = [...extraLangs, addLangValue];
+      setExtraLangs(next);
+      try { localStorage.setItem("anki-extra-languages", JSON.stringify(next)); } catch {}
+    }
+    setSelectedLang(addLangValue);
+  };
 
-      const saveVersion = ++deckSaveVersionRef.current;
-      deckSaveQueueRef.current = deckSaveQueueRef.current.then(
-        async () => {
-          // 新しい回答の保存が後に控えている場合、古いスナップショットの全件書き込みは省略する
-          // （2,000語超のデッキでは回答ごとの全件書き込みが詰まり、終了処理が止まって見えるため）
-          if (saveVersion !== deckSaveVersionRef.current) return;
-          try {
-            await persistDeck(updatedDeck);
-          } catch (error) {
-            console.error("カード学習記録保存エラー:", error);
-            deckSaveErrorsRef.current.push(error instanceof Error ? error.message : String(error));
-          }
+  // ---- JSON download (Muse形式) ----
+  const downloadAllJson = () => {
+    const payload = {
+      decks: decks.map((d) => ({
+        name: d.name, language: languageLabelJa(d.language), languageCode: d.language,
+        words: d.cards.map((c) => ({
+          word: c.front, pronunciation: c.pinyin, meaning: c.japanese,
+          example: c.example, exampleMeaning: c.exampleJapanese,
+          reviews: c.reviewCount || 0, correctCount: c.correctCount || 0,
+          wrongCount: c.incorrectCount || 0,
+          lastRating: c.learningStatus ?? null,
+          dueAt: c.nextReviewAt ?? null, lastReviewedAt: c.lastReviewedAt || 0,
+        })),
+      })),
+    };
+    const blob = new Blob([JSON.stringify(payload)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `vocab-export-${todayKey()}.json`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
+
+  // ---- CSV import ----
+  const runCsvImport = async () => {
+    if (csvFiles.length === 0 || csvBusy) return;
+    setCsvBusy(true);
+    try {
+      let nextDecks = [...decks];
+      let imported = 0;
+      for (const file of csvFiles) {
+        const rows = parseCsv(await file.text());
+        const cards: Card[] = rows
+          .filter((r) => r[0]?.trim() && !/^(単語|word|front)$/i.test(r[0].trim()))
+          .map((r) => ({
+            id: createId(), front: (r[0] || "").trim(), pinyin: (r[1] || "").trim(),
+            japanese: (r[2] || "").trim(), example: (r[3] || "").trim(),
+            exampleJapanese: (r[4] || "").trim(),
+            reviewCount: 0, correctCount: 0, incorrectCount: 0, correctStreak: 0,
+            lastReviewedAt: 0, learningStatus: "unlearned" as LearningStatus, nextReviewAt: null,
+          }));
+        if (cards.length === 0) continue;
+        if (csvDest === "__new__") {
+          let name = file.name.replace(/\.csv$/i, "").replace(/\//g, "／").trim() || "CSV";
+          let suffix = 2;
+          const base = name;
+          while (nextDecks.some((d) => d.name === name)) name = `${base}（${suffix++}）`;
+          const deck: Deck = { name, language: csvLang, cards, folderId: null, coverImageUrl: "", order: nextDecks.length };
+          await persistDeck(deck);
+          nextDecks = [...nextDecks, deck];
+        } else {
+          const target = nextDecks.find((d) => d.name === csvDest);
+          if (!target) continue;
+          const merged: Deck = { ...target, cards: [...target.cards, ...cards] };
+          await persistDeck(merged);
+          nextDecks = nextDecks.map((d) => (d.name === merged.name ? merged : d));
         }
+        imported += cards.length;
+      }
+      setDecks(nextDecks);
+      setCsvFiles([]);
+      setMessage(imported > 0 ? `${imported.toLocaleString()}${t.wordsUnit} ✓` : `CSV ✕ ${t.errBadFormat}`);
+    } catch (e) {
+      setMessage(e instanceof Error ? e.message : String(e));
+    } finally { setCsvBusy(false); }
+  };
+
+  // ---- JSON全置き換え（既存仕様を維持） ----
+  const importLanguageCode = (deck: ImportDeck): string => {
+    if (deck.languageCode && languageOptions.some(([code]) => code === deck.languageCode)) return deck.languageCode;
+    const byLabel: Record<string, string> = {
+      "英語": "en-US", "中国語（簡体字）": "zh-CN", "中国語（繁体字）": "zh-TW", "中国語": "zh-CN",
+      "ドイツ語": "de-DE", "スペイン語": "es-ES", "イタリア語": "it-IT", "フランス語": "fr-FR",
+      "韓国語": "ko-KR", "オランダ語": "nl-NL", "スウェーデン語": "sv-SE", "ノルウェー語": "nb-NO",
+      "デンマーク語": "da-DK", "アイスランド語": "is-IS", "ポルトガル語": "pt-PT",
+      "ルーマニア語": "ro-RO", "カタルーニャ語": "ca-ES", "ラテン語": "la", "日本語": "ja-JP",
+      "ロシア語": "ru-RU", "インドネシア語": "id-ID", "トルコ語": "tr-TR", "ベトナム語": "vi-VN",
+    };
+    return byLabel[(deck.language || "").trim()] || "en-US";
+  };
+  const importWordToCard = (word: ImportWord): Card => {
+    const reviews = Number(word.reviews ?? word.reviewCount ?? 0) || 0;
+    const correct = Number(word.correctCount ?? 0) || 0;
+    const incorrect = Number(word.wrongCount ?? word.incorrectCount ?? 0) || 0;
+    const rating = String(word.lastRating ?? word.learningStatus ?? "").toLowerCase();
+    let learningStatus: LearningStatus = "unlearned";
+    if (reviews > 0 || rating) {
+      if (/perfect|easy|完璧/.test(rating)) learningStatus = "perfect";
+      else if (/learned|good|known|覚えた/.test(rating)) learningStatus = "learned";
+      else if (/vague|hard|うろ/.test(rating)) learningStatus = "vague";
+      else if (/weak|again|wrong|incorrect|苦手/.test(rating)) learningStatus = "weak";
+      else if (correct > 0 && incorrect === 0) learningStatus = "learned";
+      else if (incorrect > correct) learningStatus = "weak";
+      else learningStatus = "vague";
+    }
+    const dueRaw = word.dueAt ?? word.nextReviewAt ?? null;
+    const nextReviewAt = typeof dueRaw === "number" ? dueRaw
+      : typeof dueRaw === "string" && dueRaw ? (Date.parse(dueRaw) || null) : null;
+    const pinyinParts = [String(word.pronunciation ?? word.pinyin ?? "").trim()];
+    if (word.americanSpelling?.trim()) pinyinParts.push(`（米 ${word.americanSpelling.trim()}）`);
+    const japaneseParts = [String(word.meaning ?? word.japanese ?? "").trim()];
+    if (word.register?.trim()) japaneseParts.push(`［${word.register.trim()}］`);
+    if (word.collocation?.trim()) japaneseParts.push(`コロケーション: ${word.collocation.trim()}`);
+    return {
+      id: createId(),
+      front: String(word.word ?? word.front ?? "").trim(),
+      pinyin: pinyinParts.filter(Boolean).join(" "),
+      japanese: japaneseParts.filter(Boolean).join(" ／ "),
+      example: String(word.example ?? ""),
+      exampleJapanese: String(word.exampleMeaning ?? word.exampleJapanese ?? ""),
+      reviewCount: reviews, correctCount: correct, incorrectCount: incorrect,
+      correctStreak: learningStatus === "perfect" ? 3 : learningStatus === "learned" ? 1 : 0,
+      lastReviewedAt: Number(word.lastReviewedAt ?? 0) || 0,
+      ...(learningStatus === "weak" ? { lastResult: "incorrect" as const }
+        : learningStatus === "learned" || learningStatus === "perfect" ? { lastResult: "correct" as const } : {}),
+      learningStatus, nextReviewAt,
+    };
+  };
+  // インポート計画（置き換え／追加共通）。同名処理と850KB・1000語分割を行う。
+  const buildImportPlan = (
+    importDecks: ImportDeck[],
+    mode: "replace" | "rename" | "skip",
+    emptySkipped = 0,
+    folderPool: Folder[] = folders
+  ): ReplacePlan => {
+    const nameCounts = new Map<string, number>();
+    for (const deck of importDecks) nameCounts.set(deck.name, (nameCounts.get(deck.name) || 0) + 1);
+    const existingNames = new Set(mode === "replace" ? [] : decks.map((d) => d.name));
+    const usedNames = new Set<string>(existingNames);
+    const renamed: string[] = [], split: string[] = [], skipped: string[] = [], planned: Deck[] = [];
+    const encoder = new TextEncoder();
+    const maxDocBytes = 850000, maxCardsPerDeck = 1000;
+    const orderBase = mode === "replace" ? 0 : decks.length;
+    for (const importDeck of importDecks) {
+      const lang = importLanguageCode(importDeck);
+      const label = languageLabelJa(lang);
+      let baseName = importDeck.name.replace(/\//g, "／").trim() || "無題デッキ";
+      const dupInFile = (nameCounts.get(importDeck.name) || 0) > 1;
+      const dupExisting = existingNames.has(baseName);
+      if (mode === "skip" && (dupExisting || planned.some((d) => d.name === baseName))) {
+        skipped.push(importDeck.name);
+        continue;
+      }
+      if (dupInFile || (mode === "rename" && dupExisting)) {
+        const renamedName = `${baseName}（${label}）`;
+        renamed.push(`${importDeck.name} → ${renamedName}`);
+        baseName = renamedName;
+      }
+      const labelBase = label.replace(/（.*）$/, "");
+      const folderId = importDeck.folderId && folderPool.some((f) => f.id === importDeck.folderId)
+        ? importDeck.folderId
+        : folderPool.find((f) => f.name.includes(labelBase))?.id ?? null;
+      const cards = (importDeck.words || []).map(importWordToCard).filter((card) => card.front);
+      const chunks: Card[][] = [];
+      let chunk: Card[] = [];
+      let chunkBytes = 1000 + encoder.encode(importDeck.coverImageUrl || "").length;
+      for (const card of cards) {
+        const cardBytes = encoder.encode(JSON.stringify(card)).length + 1;
+        if (chunk.length > 0 && (chunk.length >= maxCardsPerDeck || chunkBytes + cardBytes > maxDocBytes)) {
+          chunks.push(chunk); chunk = []; chunkBytes = 1000;
+        }
+        chunk.push(card); chunkBytes += cardBytes;
+      }
+      if (chunk.length > 0 || chunks.length === 0) chunks.push(chunk);
+      if (chunks.length > 1) split.push(`${baseName} → ${chunks.length} (${chunks.map((c) => c.length.toLocaleString()).join("＋")})`);
+      chunks.forEach((chunkCards, i) => {
+        let name = chunks.length > 1 ? `${baseName} (${i + 1}/${chunks.length})` : baseName;
+        let suffix = 2;
+        while (usedNames.has(name)) name = `${baseName}（${suffix++}）`;
+        usedNames.add(name);
+        planned.push({ name, language: lang, cards: chunkCards, folderId, coverImageUrl: importDeck.coverImageUrl || "", order: orderBase + planned.length });
+      });
+    }
+    return { decks: planned, sourceDecks: importDecks.length, sourceWords: planned.reduce((n, d) => n + d.cards.length, 0), renamed, split, skipped, emptySkipped };
+  };
+  // ---- ダウンロード共通 ----
+  const triggerDownload = (blob: Blob, filename: string) => {
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
+  const stampNow = () => {
+    const d = new Date();
+    const pad = (n: number) => String(n).padStart(2, "0");
+    return `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}`;
+  };
+
+  // ---- 完全バックアップ（デッキ＋フォルダ＋学習記録＋設定） ----
+  const downloadFullBackup = () => {
+    const settings: Record<string, string> = {};
+    try {
+      for (let i = 0; i < localStorage.length; i++) {
+        const key = localStorage.key(i);
+        if (key && key.startsWith("anki-")) settings[key] = localStorage.getItem(key) ?? "";
+      }
+    } catch {}
+    const payload = {
+      format: "anki-vocab-backup",
+      version: 2,
+      exportedAt: new Date().toISOString(),
+      counts: {
+        decks: decks.length,
+        words: decks.reduce((n, d) => n + d.cards.length, 0),
+        folders: folders.length,
+        records: records.length,
+      },
+      decks, folders, studyRecords: records, settings,
+    };
+    triggerDownload(new Blob([JSON.stringify(payload)], { type: "application/json" }), `anki-full-backup-${stampNow()}.json`);
+    const now = new Date().toISOString();
+    try { localStorage.setItem("anki-last-backup-at", now); } catch {}
+    setLastBackupAt(now);
+  };
+  const downloadCurrentBackup = () => {
+    downloadFullBackup();
+    setReplaceBackupDone(true);
+  };
+
+  // ---- CSVエクスポート ----
+  const deckToCsv = (deck: Deck): string => {
+    const esc = (v: string) => (/[",\n\r]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v);
+    const rows = [["word", "pronunciation", "meaning", "example", "example meaning"]];
+    for (const c of deck.cards) rows.push([c.front, c.pinyin, c.japanese, c.example, c.exampleJapanese]);
+    return "\uFEFF" + rows.map((r) => r.map(esc).join(",")).join("\r\n");
+  };
+  const downloadDeckCsv = (deck: Deck) => {
+    const safe = deck.name.replace(/[\\/:*?"<>|]/g, "／");
+    triggerDownload(new Blob([deckToCsv(deck)], { type: "text/csv;charset=utf-8" }), `${safe}.csv`);
+  };
+  const downloadAllCsv = async () => {
+    for (const deck of decks) {
+      downloadDeckCsv(deck);
+      await new Promise((resolve) => window.setTimeout(resolve, 350));
+    }
+    setMessage(`${decks.length}${t.decksUnit} CSV ✓`);
+  };
+
+  // ---- JSON検証（Muse形式 decks[].words[] / 旧形式 decks[].cards[] 両対応） ----
+  const parseImportDecks = (parsed: unknown): { importDecks: ImportDeck[]; emptySkipped: number } => {
+    if (!parsed || typeof parsed !== "object" || !Array.isArray((parsed as { decks?: unknown }).decks)) {
+      throw new Error(t.errBadFormat);
+    }
+    const rawDecks = (parsed as { decks: unknown[] }).decks;
+    const importDecks: ImportDeck[] = [];
+    let emptySkipped = 0;
+    for (const raw of rawDecks) {
+      if (!raw || typeof raw !== "object") continue;
+      const deck = raw as Record<string, unknown>;
+      const name = typeof deck.name === "string" ? deck.name.trim() : "";
+      const rawWords = Array.isArray(deck.words) ? deck.words : Array.isArray(deck.cards) ? deck.cards : null;
+      if (!name || rawWords === null) continue;
+      const words = (rawWords as ImportWord[]).filter(
+        (w) => w && typeof w === "object" && String(w.word ?? w.front ?? "").trim()
       );
+      if (words.length === 0) { emptySkipped++; continue; }
+      importDecks.push({
+        name,
+        language: typeof deck.language === "string" ? deck.language : undefined,
+        languageCode: typeof deck.languageCode === "string" ? deck.languageCode
+          : typeof deck.language === "string" && /^[a-z]{2}(-[A-Z]{2})?$/.test(deck.language) ? deck.language : undefined,
+        folderId: typeof deck.folderId === "string" ? deck.folderId : null,
+        coverImageUrl: typeof deck.coverImageUrl === "string" ? deck.coverImageUrl : "",
+        words,
+      });
     }
-
-    if (studyIndex < updatedStudyCards.length - 1) {
-      setStudyIndex((previous) => previous + 1);
-      setShowAnswer(false);
-      return;
+    if (importDecks.length === 0) throw new Error(t.errNoValidDecks);
+    return { importDecks, emptySkipped };
+  };
+  const readJsonFile = async (file: File): Promise<unknown> => {
+    try {
+      return JSON.parse(await file.text());
+    } catch {
+      throw new Error(t.errInvalidJson);
     }
-
-    void (async () => {
-      await withTimeout(deckSaveQueueRef.current, 5000);
-      await finishStudy();
-    })();
   };
 
-  const currentCard = studyCards[studyIndex];
-
-  const handleQuitStudy = () => {
-    if (finishLockRef.current) return;
-    // 4択のフィードバック表示中（700ms）に押された場合、その回答を捨てない。
-    // タイマーを止めず、回答を集計してから終了する（以前はタイマー破棄で回答が消え、
-    // 回答0件扱いになって学習記録が保存されなかった）。
-    if (quizFeedbackTimerRef.current && pendingQuizAnswerRef.current) {
-      finishAfterAnswerRef.current = true;
-      setFinishState("saving");
-      return;
+  // ---- JSON全置き換え ----
+  const handleReplaceFile = async (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+    try {
+      const { importDecks, emptySkipped } = parseImportDecks(await readJsonFile(file));
+      setReplacePreview(buildImportPlan(importDecks, "replace", emptySkipped));
+      setReplaceConfirmed(false);
+      setMessage("");
+    } catch (error) {
+      setReplacePreview(null);
+      setMessage(`JSON ✕ ${error instanceof Error ? error.message : String(error)}`);
     }
-    if (quizFeedbackTimerRef.current) {
-      clearTimeout(quizFeedbackTimerRef.current);
-      quizFeedbackTimerRef.current = null;
-    }
-    setQuizFeedback(null);
-    void finishStudyRef.current();
+  };
+  const executeReplace = async () => {
+    if (!replacePreview || !replaceBackupDone || !replaceConfirmed || replaceBusy) return;
+    if (!confirm(`${decks.length} → ${replacePreview.decks.length} ${t.decksUnit} / ${replacePreview.sourceWords.toLocaleString()}${t.wordsUnit}. OK?`)) return;
+    setReplaceBusy(true);
+    try {
+      const newNames = new Set(replacePreview.decks.map((d) => d.name));
+      for (let i = 0; i < replacePreview.decks.length; i++) {
+        setMessage(`${i + 1}/${replacePreview.decks.length}: ${replacePreview.decks[i].name}`);
+        await persistDeck(replacePreview.decks[i]);
+      }
+      const oldDecks = decks.filter((d) => !newNames.has(d.name));
+      for (let i = 0; i < oldDecks.length; i++) {
+        setMessage(`✕ ${i + 1}/${oldDecks.length}: ${oldDecks[i].name}`);
+        await deleteDoc(doc(db, "decks", oldDecks[i].name));
+      }
+      setDecks(replacePreview.decks);
+      setSelectedLang(replacePreview.decks[0]?.language ?? "");
+      setReplacePreview(null);
+      setReplaceConfirmed(false);
+      setReplaceBackupDone(false);
+      setMessage("✓");
+    } catch (error) {
+      setMessage(`✕ ${t.partialError} (${error instanceof Error ? error.message : String(error)})`);
+    } finally { setReplaceBusy(false); }
   };
 
-  if (authReady && !authUser) {
-    return (
-      <main style={{ maxWidth: 600, margin: "40px auto", padding: 24 }}>
-        <h2>ログインが必要です</h2>
-        <p>デッキは削除されていません。この端末でアプリのログイン操作を行ってください。</p>
-        <p>ログイン後に一覧を再読み込みしてください。</p>
-        <button style={primaryButtonStyle} onClick={() => window.location.reload()}>再読み込み</button>
-      </main>
-    );
-  }
+  // ---- JSON追加取り込み ----
+  const handleAddFile = async (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+    try {
+      const { importDecks, emptySkipped } = parseImportDecks(await readJsonFile(file));
+      setAddPreview(buildImportPlan(importDecks, dupMode, emptySkipped));
+      setAddConfirmed(false);
+      setMessage("");
+    } catch (error) {
+      setAddPreview(null);
+      setMessage(`JSON ✕ ${error instanceof Error ? error.message : String(error)}`);
+    }
+  };
+  const executeAdd = async () => {
+    if (!addPreview || !addConfirmed || addBusy) return;
+    setAddBusy(true);
+    try {
+      for (let i = 0; i < addPreview.decks.length; i++) {
+        setMessage(`${i + 1}/${addPreview.decks.length}: ${addPreview.decks[i].name}`);
+        await persistDeck(addPreview.decks[i]);
+      }
+      setDecks((prev) => [...prev, ...addPreview.decks]);
+      setAddPreview(null);
+      setAddConfirmed(false);
+      setMessage(`✓ +${addPreview.decks.length}${t.decksUnit}・${addPreview.sourceWords.toLocaleString()}${t.wordsUnit}`);
+    } catch (error) {
+      setMessage(`✕ ${t.partialError} (${error instanceof Error ? error.message : String(error)})`);
+    } finally { setAddBusy(false); }
+  };
 
-  if (loadError && !loading) {
+  // ---- バックアップから復元 ----
+  const parseBackup = (parsed: unknown): BackupData => {
+    if (!parsed || typeof parsed !== "object") throw new Error(t.errBadFormat);
+    const data = parsed as Record<string, unknown>;
+    if (data.format !== "anki-vocab-backup") throw new Error(t.errBadFormat);
+    const version = Number(data.version ?? 1);
+    if (version !== 1 && version !== 2) throw new Error(t.errBadVersion);
+    const { importDecks } = parseImportDecks(parsed);
+    const rawFolders = Array.isArray(data.folders) ? data.folders : [];
+    const parsedFolders: Folder[] = rawFolders
+      .filter((f): f is Record<string, unknown> => !!f && typeof f === "object")
+      .map((f, i) => ({
+        id: String(f.id ?? ""),
+        name: String(f.name ?? f.id ?? ""),
+        order: typeof f.order === "number" ? f.order : i,
+      }))
+      .filter((f) => f.id && f.name);
+    const plan = buildImportPlan(importDecks, "replace", 0, parsedFolders);
+    const rawRecords = Array.isArray(data.studyRecords) ? data.studyRecords : [];
+    const parsedRecords: StudyRecord[] = rawRecords
+      .filter((r): r is Record<string, unknown> => !!r && typeof r === "object")
+      .map((r) => ({
+        id: String(r.id ?? ""),
+        date: String(r.date ?? ""),
+        time: typeof r.time === "string" ? r.time : "",
+        startedAt: Number(r.startedAt || 0),
+        deckName: String(r.deckName ?? ""),
+        answered: Number(r.answered || 0),
+        correct: Number(r.correct || 0),
+        incorrect: Number(r.incorrect || 0),
+        duration: Number(r.duration || 0),
+        ...(r.analyticsMode === "normal" || r.analyticsMode === "quick" ? { analyticsMode: r.analyticsMode as "normal" | "quick" } : {}),
+        ...(r.analyticsScope === "all" || r.analyticsScope === "mistakes" || r.analyticsScope === "other" ? { analyticsScope: r.analyticsScope as "all" | "mistakes" | "other" } : {}),
+        ...(typeof r.activeAnswerSeconds === "number" ? { activeAnswerSeconds: r.activeAnswerSeconds } : {}),
+      }))
+      .filter((r) => r.id && r.date);
+    const rawSettings = data.settings && typeof data.settings === "object" ? data.settings as Record<string, unknown> : {};
+    const settings: Record<string, string> = {};
+    for (const [key, value] of Object.entries(rawSettings)) {
+      if (key.startsWith("anki-") && typeof value === "string") settings[key] = value;
+    }
+    return { decks: plan.decks, folders: parsedFolders, studyRecords: parsedRecords, settings, version };
+  };
+  const handleRestoreFile = async (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+    try {
+      setRestorePreview(parseBackup(await readJsonFile(file)));
+      setRestoreBackupDone(false);
+      setRestoreConfirmed(false);
+      setRestoreError("");
+      setMessage("");
+    } catch (error) {
+      setRestorePreview(null);
+      setMessage(`✕ ${error instanceof Error ? error.message : String(error)}`);
+    }
+  };
+  const executeRestore = async () => {
+    if (!restorePreview || !restoreBackupDone || !restoreConfirmed || restoreBusy) return;
+    setRestoreBusy(true);
+    setRestoreError("");
+    try {
+      type Op = (batch: ReturnType<typeof writeBatch>) => void;
+      const ops: Op[] = [];
+      for (const deck of restorePreview.decks) {
+        ops.push((batch) => batch.set(doc(db, "decks", deck.name), stripUndefined(deck) as Deck));
+      }
+      for (const folder of restorePreview.folders) {
+        ops.push((batch) => batch.set(doc(db, "folders", folder.id), stripUndefined(folder) as Folder));
+      }
+      for (const record of restorePreview.studyRecords) {
+        ops.push((batch) => batch.set(doc(db, "studyRecords", record.id), stripUndefined(record) as StudyRecord));
+      }
+      const newDeckNames = new Set(restorePreview.decks.map((d) => d.name));
+      for (const deck of decks.filter((d) => !newDeckNames.has(d.name))) {
+        ops.push((batch) => batch.delete(doc(db, "decks", deck.name)));
+      }
+      const newFolderIds = new Set(restorePreview.folders.map((f) => f.id));
+      for (const folder of folders.filter((f) => !newFolderIds.has(f.id))) {
+        ops.push((batch) => batch.delete(doc(db, "folders", folder.id)));
+      }
+      const newRecordIds = new Set(restorePreview.studyRecords.map((r) => r.id));
+      for (const record of records.filter((r) => !newRecordIds.has(r.id))) {
+        ops.push((batch) => batch.delete(doc(db, "studyRecords", record.id)));
+      }
+      const chunkSize = 400;
+      for (let i = 0; i < ops.length; i += chunkSize) {
+        setMessage(`${Math.min(i + chunkSize, ops.length)}/${ops.length}…`);
+        const batch = writeBatch(db);
+        for (const op of ops.slice(i, i + chunkSize)) op(batch);
+        await batch.commit();
+      }
+      try {
+        for (const [key, value] of Object.entries(restorePreview.settings)) {
+          if (key !== "anki-last-backup-at") localStorage.setItem(key, value);
+        }
+        window.dispatchEvent(new Event("anki-language-change"));
+      } catch {}
+      setDecks(restorePreview.decks);
+      setFolders(restorePreview.folders);
+      setRecords(restorePreview.studyRecords);
+      setSelectedLang(restorePreview.decks[0]?.language ?? "");
+      setRestorePreview(null);
+      setRestoreBackupDone(false);
+      setRestoreConfirmed(false);
+      setMessage("✓");
+    } catch (error) {
+      setRestoreError(`${t.partialError} (${error instanceof Error ? error.message : String(error)})`);
+    } finally { setRestoreBusy(false); }
+  };
+
+  // ---- render helpers ----
+  const deckCard = (deck: Deck) => {
+    const st = deckStats(deck, decks, records);
     return (
-      <main style={{ maxWidth: 600, margin: "40px auto", padding: 24 }}>
-        <h2>データを読み込めませんでした</h2>
-        <p>既存データは初期化していません。通信とログイン状態を確認してください。</p>
-        <p style={{ overflowWrap: "anywhere" }}>{loadError}</p>
-        <button style={primaryButtonStyle} onClick={() => { setLoading(true); setLoadAttempt(n => n + 1); }}>再試行</button>
-      </main>
+      <div key={deck.name} className="deck-card">
+        <button type="button" className="deck-card-main" onClick={() => { setCurrentDeckName(deck.name); setView("deck"); setMessage(""); }}>
+          {deck.coverImageUrl ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img src={deck.coverImageUrl} alt="" className="deck-cover" />
+          ) : null}
+          <span className="deck-card-body">
+            <span className="deck-card-top">
+              <strong className="deck-name">{deck.name}</strong>
+              <span className="deck-count">{st.total.toLocaleString()}<small>{t.wordsUnit}</small></span>
+            </span>
+            <span className="badges">
+              <span className="badge lang">{langName(deck.language)}</span>
+              <span className={`badge ${st.studiedToday ? "today" : "plain"}`}>{st.studiedToday ? `✓ ${t.studiedToday}` : t.notStudied}</span>
+              {st.rate !== null && (
+                <span className="badge plain"><span className="dot" style={{ background: rateColor(st.rate) }} />{t.memorization} {st.rate}%</span>
+              )}
+            </span>
+            <span className="deck-stats">
+              {t.review} {st.review}・{t.newCards} {st.fresh}・{t.learned} {st.learned}
+              {st.mistakeWait > 0 && <span className="mistake">・{t.mistakeWait} {st.mistakeWait}</span>}
+            </span>
+            <span className="deck-eta">
+              {t.remaining} {st.remaining.toLocaleString()}{t.wordsUnit}・{t.untilFinish} {t.approx}{fmtEstimate(st.estimateSec)}
+              {st.provisional && <span className="badge plain small">{t.provisional}</span>}
+            </span>
+          </span>
+        </button>
+        {reorderMode && (
+          <span className="reorder-btns">
+            <button type="button" aria-label="↑" onClick={() => void moveDeck(deck, -1)}>↑</button>
+            <button type="button" aria-label="↓" onClick={() => void moveDeck(deck, 1)}>↓</button>
+          </span>
+        )}
+      </div>
     );
-  }
+  };
 
   if (!authReady || loading) {
-    return (
-      <main
-        style={{
-          minHeight: "100vh",
-          display: "grid",
-          placeItems: "center",
-          background: "#FBFBFD",
-          color: "#8E8E93",
-        }}
-      >
-        データを読み込んでいます…
-      </main>
-    );
+    return <main className="vocab-page"><p className="muted">{t.loading}</p><style jsx>{styles}</style></main>;
   }
-
-  if (showSummaryModal && summaryData) {
-    const summary = summaryData;
-    return (
-      <main style={{ minHeight: "100vh", background: "#FBFBFD", padding: "32px 16px", fontFamily: "sans-serif", color: "#1D1D1F" }}>
-        <section style={{ maxWidth: 680, margin: "0 auto", padding: 24, background: "white", borderRadius: 20, border: "1px solid #E5E5EA" }}>
-          <div style={{ fontSize: 13, color: "#456B55", fontWeight: 700, letterSpacing: 1 }}>STUDY RESULTS</div>
-          <h1 style={{ margin: "8px 0 4px", fontSize: 26 }}>学習お疲れ様でした！</h1>
-          <p style={{ color: "#777", marginTop: 0 }}>結果は「デッキ一覧に戻る」を押すまで表示されます。</p>
-          <div style={{ padding: 20, borderRadius: 16, background: "#F1F5F1", textAlign: "center", margin: "20px 0" }}>
-            <div style={{ fontSize: 13, color: "#456B55" }}>正答率</div>
-            <strong style={{ fontSize: 48, color: "#345640", fontVariantNumeric: "tabular-nums" }}>{summary.rate}%</strong>
-            <div style={{ height: 9, background: "#DCE6DD", borderRadius: 9, overflow: "hidden", marginTop: 12 }}>
-              <div style={{ width: `${summary.rate}%`, height: "100%", background: "#456B55" }} />
-            </div>
-          </div>
-          <div style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: 12 }}>
-            {[
-              ["回答数", `${summary.total} 問`],
-              ["正解", `${summary.correct} 問`],
-              ["間違えた", `${summary.incorrect} 問`],
-              ["学習時間", `${summary.durationSec} 秒`],
-            ].map(([label, value]) => (
-              <div key={label} style={{ padding: 16, border: "1px solid #E5E5EA", borderRadius: 12 }}>
-                <div style={{ color: "#777", fontSize: 13 }}>{label}</div>
-                <strong style={{ fontSize: 23 }}>{value}</strong>
-              </div>
-            ))}
-          </div>
-          <div style={{ marginTop: 18, padding: 16, borderRadius: 12, background: "#F1F5F1", border: "1px solid #C9DCCC" }}>
-            <div style={{ color: "#456B55", fontSize: 13, fontWeight: 700 }}>今回のタイムアタック・学習で獲得したXP</div>
-            <strong style={{ display: "block", marginTop: 5, fontSize: 30, color: "#345640" }}>
-              {rewardSaveStatus === "success" ? `+${rewardEarnedXp} XP` : rewardSaveStatus === "failed" ? `獲得予定 +${summary.total * 10} XP（未保存）` : "+0 XP"}
-            </strong>
-            <div style={{ fontSize: 12, color: "#66766A", marginTop: 4 }}>
-              {rewardSaveStatus === "success" ? `反映済み / +${rewardEarnedCoins} コイン` : rewardSaveStatus === "failed" ? "Firebaseへの保存に失敗したため、まだ加算されていません" : "報酬なし"}
-            </div>
-          </div>
-          <div role="status" style={{ marginTop: 12, padding: 14, borderRadius: 12, background: studyRecordSaveStatus === "saved" ? "#F1F5F1" : studyRecordSaveStatus === "empty" ? "#F7F7F2" : "#FFF1EE", border: `1px solid ${studyRecordSaveStatus === "saved" ? "#C9DCCC" : "#F0C6BD"}` }}>
-            <strong>{studyRecordSaveStatus === "saved" ? "✓ 学習データに保存しました" : studyRecordSaveStatus === "saving" ? "学習データを保存中…" : studyRecordSaveStatus === "empty" ? "回答が0件のため、学習記録は作られていません" : "⚠️ 学習データの保存に失敗しました"}</strong>
-            {studyRecordSaveStatus === "failed" && <div style={{ marginTop: 8 }}><button type="button" onClick={() => void retrySaveStudyRecord()} style={{ ...primaryButtonStyle, padding: "12px 16px" }}>学習データを再保存</button></div>}
-          </div>
-          <div role="status" style={{ marginTop: 12, padding: 14, borderRadius: 12, background: rewardSaveStatus === "success" ? "#F1F5F1" : "#FFF1EE", border: `1px solid ${rewardSaveStatus === "success" ? "#C9DCCC" : "#F0C6BD"}` }}>
-            <strong>{rewardSaveStatus === "success" ? `⭐ +${rewardEarnedXp} XP / 🪙 +${rewardEarnedCoins} コイン` : rewardSaveStatus === "failed" ? "⚠️ XP・コインの保存に失敗" : "報酬なし"}</strong>
-            <div style={{ marginTop: 5, fontSize: 13, whiteSpace: "pre-wrap" }}>{rewardSaveMessage || "回答数が0件のため報酬はありません。"}</div>
-          </div>
-          {rewardSaveStatus === "failed" && <button type="button" disabled={rewardBusy} onClick={() => void retryRewardRef.current?.()} style={{ ...primaryButtonStyle, marginTop: 12 }}>{rewardBusy ? "保存中…" : "XP・コインを再保存"}</button>}
-          <h2 style={{ marginTop: 28, fontSize: 19 }}>間違えた単語 ({summary.missed.length}件)</h2>
-          {summary.missed.length === 0 ? (
-            <p style={{ color: "#456B55" }}>今回間違えた単語はありません！</p>
-          ) : (
-            <>
-              <div style={{ maxHeight: 320, overflowY: "auto", border: "1px solid #E5E5EA", borderRadius: 12 }}>
-                {summary.missed.map((card, index) => (
-                  <div key={`${card.id}-${index}`} style={{ padding: "12px 14px", borderBottom: index === summary.missed.length - 1 ? "none" : "1px solid #EEE" }}>
-                    <strong>{card.front}</strong>
-                    {card.pinyin && <span style={{ marginLeft: 10, color: "#777", fontSize: 13 }}>{card.pinyin}</span>}
-                    <div style={{ marginTop: 4 }}>{card.japanese}</div>
-                    {card.example && <div style={{ marginTop: 6, color: "#777", fontSize: 13 }}>{card.example}</div>}
-                    {card.exampleJapanese && <div style={{ color: "#777", fontSize: 13 }}>{card.exampleJapanese}</div>}
-                  </div>
-                ))}
-              </div>
-              <button type="button" onClick={() => downloadCardsAsWeakCSV(summary.missed, currentDeck)} style={{ ...secondaryButtonStyle, width: "100%", marginTop: 10 }}>
-                苦手CSVをエクスポート（{new Set(summary.missed.map((card) => card.id)).size}語）
-              </button>
-              <p style={{ margin: "6px 0 0", color: "#777", fontSize: 11 }}>4択を含む今回の不正解単語のみ・既存の5列CSV形式・ヘッダーなし</p>
-            </>
-          )}
-          <div style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: 10, marginTop: 24 }}>
-            <button type="button" disabled={rewardBusy} onClick={() => restartStudy("50")} style={primaryButtonStyle}>⚡ 次の50秒</button>
-            <button type="button" disabled={rewardBusy} onClick={() => restartStudy("unlimited")} style={secondaryButtonStyle}>∞ 無制限チャレンジ</button>
-            <button type="button" disabled={rewardBusy} onClick={() => restartStudy("normal")} style={{...secondaryButtonStyle, gridColumn:"1 / -1"}}>通常学習</button>
-          </div>
-          <button type="button" onClick={closeSummaryModal} style={{ ...primaryButtonStyle, width: "100%", marginTop: 24, padding: 15 }}>
-            デッキ詳細に戻る
-          </button>
-        </section>
-      </main>
-    );
+  if (authReady && !authUser) {
+    return <main className="vocab-page"><p className="muted">{t.loginNeeded}</p><style jsx>{styles}</style></main>;
   }
-
-  if (studyMode) {
-    if (!currentCard) return null;
-
-    const currentAnswered = studyCorrect + studyIncorrect;
-    const remainingCards=Math.max(0,studyCards.length-currentAnswered);
-    const historySpeed=timeSpeed(timeRecords(studyRecords,currentDeck,activeChallengeMode==="normal"?"normal":"quick",timePeriod,analyticsClock.current.scope==="mistakes"?"mistakes":undefined)) ?? timeSpeed(timeRecords(studyRecords,currentDeck,"all",timePeriod,analyticsClock.current.scope==="mistakes"?"mistakes":undefined));
-    const liveSpeed=currentAnswered>=5 && analyticsClock.current.active>0 ? analyticsClock.current.active/currentAnswered : historySpeed;
-    // 4択の出題・選択肢には「外国語(front)」と「日本語(japanese)」だけを使用する。
-    // pinyin はIPA/ピンイン/ハングル発音の補助情報なので、クイズの選択肢には絶対に使用しない。
-    const quizPrompt = quizDirection === "foreign-to-japanese"
-      ? String(currentCard.front ?? "")
-      : String(currentCard.japanese ?? "");
-    const quizCorrectAnswer = quizDirection === "foreign-to-japanese"
-      ? String(currentCard.japanese ?? "")
-      : String(currentCard.front ?? "");
-    const quizChoiceField: "japanese" | "front" = quizDirection === "foreign-to-japanese" ? "japanese" : "front";
-    const quizOptions = (() => {
-      const seen = new Set<string>();
-      const sourceCards = decks.find((deck) => deck.name === currentDeck)?.cards ?? studyCards;
-      // 必ず指定フィールドだけを読む。card.pinyin や他の列へのフォールバックは禁止。
-      const pool = sourceCards
-        .map((card) => String(card[quizChoiceField] ?? "").trim())
-        .filter((value) => value.length > 0);
-      const unique = pool.filter((value) => {
-        const key = value.normalize("NFC").toLocaleLowerCase();
-        if (seen.has(key)) return false;
-        seen.add(key);
-        return true;
-      });
-      const stableHash = (value: string, multiplier: number, seed: number) =>
-        Array.from(`${currentCard.id}:${studyIndex}:${value}`).reduce(
-          (n, ch) => (n * multiplier + ch.charCodeAt(0)) >>> 0,
-          seed
-        );
-      const others = unique
-        .filter((value) => value !== quizCorrectAnswer)
-        .sort((a, b) => stableHash(a, 31, 7) - stableHash(b, 31, 7))
-        .slice(0, 3);
-      return [quizCorrectAnswer, ...others].filter(Boolean).sort(
-        (a, b) => stableHash(a, 33, 11) - stableHash(b, 33, 11)
-      );
-    })();
-    return (
-      <main
-        style={{
-          minHeight: "100vh",
-          background: "#FBFBFD",
-          color: "#1D1D1F",
-          display: "flex",
-          justifyContent: "center",
-          alignItems: "flex-start",
-          padding: "30px 16px",
-          boxSizing: "border-box",
-          fontFamily: "sans-serif",
-        }}
-      >
-        <div
-          style={{
-            width: "100%",
-            maxWidth: "620px",
-            background: "#FFFFFF",
-            border: "1px solid #E5E5EA",
-            borderRadius: "20px",
-            padding: "24px",
-            boxSizing: "border-box",
-          }}
-        >
-          <section style={timeBox}><strong>学習の進み具合</strong><p>実測経過 {Math.floor(analyticsElapsed)}秒 ／ {currentAnswered}回答 ／ 残り{remainingCards}語</p><progress style={{width:"100%"}} value={currentAnswered} max={Math.max(1,studyCards.length)}/><p>残り1周の推定：{timeFormat(estimateTime(liveSpeed,remainingCards))}</p>{activeChallengeMode==="50"||activeChallengeMode==="100"?<small>タイマー終了時には途中でも学習が終了します。</small>:null}</section>
-          {activeChallengeMode !== "normal" && (
-            <div style={{ textAlign: "center", marginBottom: 18 }}>
-              <div style={{ fontSize: 13, color: "#718675", fontWeight: 700 }}>QUICK CHALLENGE</div>
-              <div aria-live="off" style={{ fontSize: 36, fontVariantNumeric: "tabular-nums", fontWeight: 750, margin: "8px 0" }}>
-                {Math.floor((activeChallengeMode === "unlimited" ? Math.floor(quickRemainingMs / 1000) : Math.ceil(quickRemainingMs / 1000)) / 60).toString().padStart(2, "0")}:
-                {((activeChallengeMode === "unlimited" ? Math.floor(quickRemainingMs / 1000) : Math.ceil(quickRemainingMs / 1000)) % 60).toString().padStart(2, "0")}
-              </div>
-              <button type="button" style={secondaryButtonStyle} onClick={quickPaused ? resumeChallenge : pauseChallenge}>
-                {quickPaused ? "▶ 再開" : "Ⅱ 一時停止"}
-              </button>
-              {quickPaused && <p style={{ color: "#718675" }}>一時停止中です</p>}
-            </div>
-          )}
-          <div
-            style={{
-              display: "flex",
-              justifyContent: "space-between",
-              alignItems: "center",
-              marginBottom: "20px",
-            }}
-          >
-            <button
-              type="button"
-              onClick={handleQuitStudy}
-              disabled={finishState === "saving"}
-              aria-label="学習を終了して保存する"
-              style={{
-                border: "none",
-                background: finishState === "saving" ? "#8E8E93" : "#1D1D1F",
-                borderRadius: "12px",
-                padding: "14px 20px",
-                minHeight: "48px",
-                minWidth: "150px",
-                color: "#FFFFFF",
-                fontSize: "16px",
-                fontWeight: 700,
-                cursor: finishState === "saving" ? "wait" : "pointer",
-                touchAction: "manipulation",
-              }}
-            >
-              {finishState === "saving" ? "保存中…" : "■ 学習終了"}
-            </button>
-
-            <span
-              style={{
-                fontSize: "14px",
-                fontWeight: 600,
-                color: "#8E8E93",
-              }}
-            >
-              {studyIndex + 1} / {studyCards.length}
-            </span>
-          </div>
-
-          <div
-            style={{
-              display: "flex",
-              gap: "18px",
-              flexWrap: "wrap",
-              marginBottom: "18px",
-              padding: "13px 16px",
-              background: "#FAFAFC",
-              border: "1px solid #F0F0F2",
-              borderRadius: "12px",
-              fontSize: "13px",
-              color: "#8E8E93",
-            }}
-          >
-            <span>
-              正解:{" "}
-              <strong style={{ color: "#2E7D32" }}>
-                {studyCorrect}
-              </strong>
-            </span>
-            <span>
-              不正解:{" "}
-              <strong style={{ color: "#C62828" }}>
-                {studyIncorrect}
-              </strong>
-            </span>
-            <span>
-              回答:{" "}
-              <strong style={{ color: "#1D1D1F" }}>
-                {currentAnswered}
-              </strong>
-            </span>
-          </div>
-
-          <div
-            style={{
-              display: "flex",
-              justifyContent: "flex-end",
-              alignItems: "center",
-              gap: "8px",
-              marginTop: "12px",
-              marginBottom: "10px",
-            }}
-          >
-            <button
-              onClick={() => openEditCard(currentCard)}
-              style={{
-                padding: "7px 15px",
-                borderRadius: "8px",
-                border: "1px solid #E5E5EA",
-                background: "#FFFFFF",
-                color: "#55555B",
-                fontSize: "12px",
-                fontWeight: 600,
-                cursor: "pointer",
-              }}
-            >
-              編集
-            </button>
-
-            <button
-              onClick={deleteCurrentStudyCard}
-              style={{
-                padding: "7px 15px",
-                borderRadius: "8px",
-                border: "1px solid #F0DADA",
-                background: "#FFFFFF",
-                color: "#B46A6A",
-                fontSize: "12px",
-                fontWeight: 600,
-                cursor: "pointer",
-              }}
-            >
-              削除
-            </button>
-          </div>
-
-          {!quizMode && (<div
-            onClick={() => { setShowAnswer((previous) => !previous); }}
-            style={{
-              minHeight: "290px",
-              padding: "36px 22px",
-              background: "#FAFAFC",
-              border: "1px solid #E5E5EA",
-              borderRadius: "16px",
-              cursor: "pointer",
-              display: "flex",
-              flexDirection: "column",
-              justifyContent: "center",
-              alignItems: "center",
-              textAlign: "center",
-              boxSizing: "border-box",
-            }}
-          >
-            {!showAnswer ? (
-              <>
-                <div
-                  style={{
-                    fontSize: "42px",
-                    fontWeight: 700,
-                    marginBottom: "24px",
-                    wordBreak: "break-word",
-                  }}
-                >
-                  {quizPrompt}
-                </div>
-
-                <div style={{ fontSize: "14px", color: "#8E8E93" }}>
-                  {tx("study.tap")}
-                </div>
-              </>
-            ) : (
-              <>
-                <div
-                  style={{
-                    fontSize: "34px",
-                    fontWeight: 700,
-                    marginBottom: "12px",
-                    wordBreak: "break-word",
-                  }}
-                >
-                  {quizPrompt}
-                </div>
-
-                <div
-                  style={{
-                    fontSize: "19px",
-                    color: "#8E8E93",
-                    marginBottom: "12px",
-                  }}
-                >
-                  {currentCard.pinyin || tx("study.noReading")}
-                </div>
-
-                <div
-                  style={{
-                    fontSize: "23px",
-                    fontWeight: 600,
-                    color: "#2C5282",
-                    marginBottom: "18px",
-                  }}
-                >
-                  {quizCorrectAnswer || tx("study.noTranslation")}
-                </div>
-
-                {currentCard.example && (
-                  <div style={{ fontSize: "15px", marginBottom: "7px" }}>
-                    {currentCard.example}
-                  </div>
-                )}
-
-                {currentCard.exampleJapanese && (
-                  <div style={{ fontSize: "14px", color: "#8E8E93" }}>
-                    {currentCard.exampleJapanese}
-                  </div>
-                )}
-
-                <button
-                  type="button"
-                  onClick={(event) => {
-                    event.stopPropagation();
-                    speakWord(currentCard.front);
-                  }}
-                  style={{
-                    marginTop: "20px",
-                    width: "44px",
-                    height: "44px",
-                    borderRadius: "50%",
-                    border: "1px solid #E5E5EA",
-                    background: "#FFFFFF",
-                    cursor: "pointer",
-                    fontSize: "18px",
-                  }}
-                >
-                  🔊
-                </button>
-              </>
-            )}
-          </div>)}
-
-          {quizMode && (
-            <section style={{ marginTop: 8, padding: 22, borderRadius: 18, background: "linear-gradient(145deg,#F2F7F2,#F8F7FF)", border: "1px solid #DDE8DD" }}>
-              <div style={{ fontSize: 11, letterSpacing: 2, fontWeight: 800, color: "#718675", textAlign: "center" }}>WORD LEGENDS · QUICK QUIZ</div>
-              <div style={{ textAlign: "center", fontSize: 12, color: "#8E8E93", marginTop: 12 }}>{quizDirection === "foreign-to-japanese" ? "この言葉の意味は？" : "日本語に合う外国語は？"}</div>
-              <div style={{ minHeight: 100, display: "grid", placeItems: "center", textAlign: "center", fontSize: 34, fontWeight: 800, lineHeight: 1.35, overflowWrap: "anywhere", padding: "16px 4px" }}>{quizPrompt || "（未登録）"}</div>
-              {quizOptions.length < 4 && <p style={{ textAlign: "center", fontSize: 12, color: "#9A7A45" }}>このデッキには選択肢が{quizOptions.length}個あります。カードが増えると4択になります。</p>}
-              <div style={{ display: "grid", gridTemplateColumns: "repeat(2,minmax(0,1fr))", gap: 10, marginTop: 8 }}>
-                {quizOptions.map((optionText, index) => {
-                  const feedbackActive = quizFeedback?.cardId === currentCard.id;
-                  const isSelected = feedbackActive && quizFeedback?.selected === optionText;
-                  const isCorrectOption = optionText === quizCorrectAnswer;
-                  const showCorrect = feedbackActive && isCorrectOption;
-                  const showWrong = feedbackActive && isSelected && !quizFeedback.correct;
-                  const optionBackground = showCorrect ? "#DCFCE7" : showWrong ? "#FEE2E2" : "#FFFFFF";
-                  const optionBorder = showCorrect ? "2px solid #16A34A" : showWrong ? "2px solid #DC2626" : "1px solid #DCE5DC";
-                  const optionColor = showCorrect ? "#166534" : showWrong ? "#991B1B" : "#26352A";
-                  return (
-                    <button
-                      key={`${currentCard.id}-${optionText}`}
-                      type="button"
-                      disabled={!!feedbackActive || answerLockRef.current || quickPaused}
-                      onClick={() => {
-                        if (feedbackActive || answerLockRef.current || quickPaused) return;
-                        const isCorrect = optionText === quizCorrectAnswer;
-                        setQuizFeedback({ cardId: currentCard.id, selected: optionText, correct: isCorrect });
-                        pendingQuizAnswerRef.current = { correct: isCorrect };
-                        quizFeedbackTimerRef.current = setTimeout(() => {
-                          quizFeedbackTimerRef.current = null;
-                          pendingQuizAnswerRef.current = null;
-                          setQuizFeedback(null);
-                          answerCard(isCorrect, isCorrect ? "learned" : "weak", isCorrect ? 5 : 1);
-                          if (finishAfterAnswerRef.current) {
-                            finishAfterAnswerRef.current = false;
-                            void finishStudyRef.current();
-                          }
-                        }, 700);
-                      }}
-                      style={{ minHeight: 76, padding: "14px 10px", borderRadius: 13, border: optionBorder, background: optionBackground, color: optionColor, fontSize: 16, fontWeight: 700, cursor: feedbackActive || quickPaused ? "default" : "pointer", overflowWrap: "anywhere", boxShadow: showCorrect ? "0 0 0 2px rgba(22,163,74,.12)" : showWrong ? "0 0 0 2px rgba(220,38,38,.12)" : "0 2px 7px rgba(30,60,40,.05)", transition: "background .15s ease, border .15s ease, color .15s ease" }}
-                    >
-                      <span style={{ display: "block", fontSize: 10, color: showCorrect ? "#15803D" : showWrong ? "#B91C1C" : "#9AA69B", marginBottom: 6 }}>OPTION {index + 1}</span>
-                      {optionText}
-                      {showCorrect && <span aria-label="正解" style={{ display: "block", marginTop: 6, fontSize: 12, fontWeight: 800 }}>✓ 正解</span>}
-                      {showWrong && <span aria-label="不正解" style={{ display: "block", marginTop: 6, fontSize: 12, fontWeight: 800 }}>✕ 不正解</span>}
-                    </button>
-                  );
-                })}
-              </div>
-              {quizFeedback?.cardId === currentCard.id && (
-                <div role="status" aria-live="polite" style={{ textAlign: "center", marginTop: 12, padding: "10px 12px", borderRadius: 10, background: quizFeedback.correct ? "#DCFCE7" : "#FEE2E2", color: quizFeedback.correct ? "#166534" : "#991B1B", fontWeight: 800, fontSize: 14 }}>
-                  {quizFeedback.correct ? "✓ 正解！" : `✕ 不正解。正解は「${quizCorrectAnswer}」です`}
-                </div>
-              )}
-              <div style={{ textAlign: "center", fontSize: 11, color: "#8E8E93", marginTop: 14 }}>正解は5日後に復習 · 不正解は翌日復習</div>
-            </section>
-          )}
-
-          {showCardForm && (
-            <div
-              style={{
-                marginTop: "16px",
-                padding: "18px",
-                border: "1px solid #E5E5EA",
-                borderRadius: "14px",
-                background: "#FFFFFF",
-              }}
-            >
-              <h3 style={{ margin: "0 0 14px", fontSize: "17px" }}>
-                カードを編集
-              </h3>
-
-              <input
-                placeholder="単語・表面"
-                value={cardFront}
-                onChange={(event) => setCardFront(event.target.value)}
-                style={inputStyle}
-              />
-
-              <input
-                placeholder="ピンイン・読み方"
-                value={cardPinyin}
-                onChange={(event) => setCardPinyin(event.target.value)}
-                style={inputStyle}
-              />
-
-              <input
-                placeholder="日本語訳"
-                value={cardJapanese}
-                onChange={(event) => setCardJapanese(event.target.value)}
-                style={inputStyle}
-              />
-
-              <input
-                placeholder="例文"
-                value={cardExample}
-                onChange={(event) => setCardExample(event.target.value)}
-                style={inputStyle}
-              />
-
-              <input
-                placeholder="例文の日本語訳"
-                value={cardExampleJapanese}
-                onChange={(event) =>
-                  setCardExampleJapanese(event.target.value)
-                }
-                style={inputStyle}
-              />
-
-              {editingCardId && (
-                <div style={{ margin: "8px 0 16px", padding: "14px", background: "#FAFAFC", border: "1px solid #E5E5EA", borderRadius: "12px" }}>
-                  <div style={{ fontSize: "13px", fontWeight: 700, marginBottom: "9px" }}>暗記レベルを変更</div>
-                  <div style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: "7px" }}>
-                    {[
-                      { value: "unlearned" as LearningStatus, label: "未学習", days: null },
-                      { value: "weak" as LearningStatus, label: "苦手", days: 1 },
-                      { value: "vague" as LearningStatus, label: "うろ覚え", days: 3 },
-                      { value: "learned" as LearningStatus, label: "覚えた", days: 5 },
-                      { value: "perfect" as LearningStatus, label: "完璧", days: 7 },
-                    ].map((status) => (
-                      <button
-                        key={status.value}
-                        type="button"
-                        onClick={() => updateLearningStatus(editingCardId, status.value)}
-                        style={{
-                          padding: "10px 8px",
-                          borderRadius: "9px",
-                          border: currentCard.learningStatus === status.value ? "2px solid #718675" : "1px solid #E5E5EA",
-                          background: currentCard.learningStatus === status.value ? "#F1F5F1" : "#FFFFFF",
-                          color: "#1D1D1F",
-                          fontSize: "12px",
-                          fontWeight: 600,
-                          cursor: "pointer",
-                        }}
-                      >
-                        {status.label}{status.days ? ` · ${status.days}日後` : ""}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              )}
-
-              <div style={{ display: "flex", gap: "8px" }}>
-
-
-                <button
-                  onClick={saveCard}
-                  style={{ ...primaryButtonStyle, flex: 1 }}
-                >
-                  保存
-                </button>
-
-                <button
-                  onClick={resetCardForm}
-                  style={{ ...secondaryButtonStyle, flex: 1 }}
-                >
-                  キャンセル
-                </button>
-              </div>
-            </div>
-          )}
-
-          {!quizMode && showAnswer && answerMode === "2" && (
-            <div
-              style={{
-                display: "grid",
-                gridTemplateColumns: "repeat(2, minmax(0, 1fr))",
-                gap: "10px",
-                marginTop: "18px",
-              }}
-            >
-              <button
-                onClick={() => answerCard(false, "weak", 1)}
-                style={{
-                  padding: "16px 10px",
-                  borderRadius: "12px",
-                  border: "1px solid #E28484",
-                  background: "#FDF2F2",
-                  color: "#A93226",
-                  fontWeight: 700,
-                  cursor: "pointer",
-                }}
-              >
-                ✕ 不正解
-                <span style={{ display: "block", fontSize: "11px", fontWeight: 400, marginTop: "4px" }}>翌日復習</span>
-              </button>
-
-              <button
-                onClick={() => answerCard(true, "learned", 5)}
-                style={{
-                  padding: "16px 10px",
-                  borderRadius: "12px",
-                  border: "1px solid #82E0AA",
-                  background: "#E8F8F5",
-                  color: "#196F3D",
-                  fontWeight: 700,
-                  cursor: "pointer",
-                }}
-              >
-                ◯ 正解
-                <span style={{ display: "block", fontSize: "11px", fontWeight: 400, marginTop: "4px" }}>5日後復習</span>
-              </button>
-            </div>
-          )}
-
-          <div style={{ position: "sticky", bottom: "10px", marginTop: "18px", zIndex: 5 }}>
-            <button
-              type="button"
-              onClick={handleQuitStudy}
-              disabled={finishState === "saving"}
-              aria-label="学習を終了して保存する"
-              style={{
-                width: "100%", minHeight: "56px", border: "none", borderRadius: "14px",
-                background: finishState === "saving" ? "#8E8E93" : "#1D1D1F", color: "#FFFFFF",
-                fontSize: "17px", fontWeight: 800, cursor: finishState === "saving" ? "wait" : "pointer",
-                boxShadow: "0 6px 18px rgba(0,0,0,0.18)", touchAction: "manipulation",
-              }}
-            >
-              {finishState === "saving" ? "学習データを保存中…" : "■ 学習終了（保存する）"}
-            </button>
-            <div role="status" aria-live="polite" style={{ textAlign: "center", fontSize: "12px", color: "#68686D", marginTop: "6px" }}>
-              {finishState === "saving" ? "保存しています。そのままお待ちください。" : "押すと今回の結果が学習データに保存されます"}
-            </div>
-          </div>
-
-          {!quizMode && showAnswer && answerMode === "4" && (
-            <div
-              style={{
-                display: "grid",
-                gridTemplateColumns: "repeat(2, minmax(0, 1fr))",
-                gap: "10px",
-                marginTop: "18px",
-              }}
-            >
-              {statusOptions.map((status) => (
-                <button
-                  key={status.value}
-                  type="button"
-                  onClick={() =>
-                    answerCard(
-                      status.value === "learned" || status.value === "perfect",
-                      status.value,
-                      status.days
-                    )
-                  }
-                  style={{
-                    padding: "15px 10px",
-                    borderRadius: "12px",
-                    border: `1px solid ${status.border}`,
-                    background: status.background,
-                    color: status.color,
-                    fontWeight: 700,
-                    cursor: "pointer",
-                  }}
-                >
-                  {status.label}
-                  <span style={{ display: "block", fontSize: "11px", fontWeight: 400, marginTop: "4px" }}>
-                    {status.days}日後に復習
-                  </span>
-                </button>
-              ))}
-            </div>
-          )}
-        </div>
-
-
-      </main>
-    );
-  }
-
-  if (deckOpen) {
-    const deck = decks.find((item) => item.name === currentDeck);
-    if (!deck) return null;
-
-    const normalizedSearch = cardSearch.trim().toLowerCase();
-
-    const filteredCards =
-      normalizedSearch === ""
-        ? deck.cards
-        : deck.cards.filter((card) =>
-            [
-              card.front,
-              card.pinyin,
-              card.japanese,
-              card.example,
-              card.exampleJapanese,
-            ]
-              .join(" ")
-              .toLowerCase()
-              .includes(normalizedSearch)
-          );
-
-    return (
-      <main
-        style={{
-          maxWidth: "680px",
-          margin: "30px auto",
-          padding: "20px",
-          fontFamily: "sans-serif",
-          color: "#1D1D1F",
-        }}
-      >
-        <button
-          data-observe="デッキ一覧に戻る" onClick={() => {
-            setDeckOpen(false);
-            setCardSearch("");
-            resetCardForm();
-          }}
-          style={{ ...secondaryButtonStyle, marginBottom: "22px" }}
-        >
-          ‹ {tx("deck.back")}
-        </button>
-
-        <div
-          style={{
-            display: "flex",
-            justifyContent: "space-between",
-            alignItems: "center",
-            gap: "14px",
-          }}
-        >
-          <div
-            style={{
-              display: "flex",
-              alignItems: "center",
-              gap: "14px",
-              minWidth: 0,
-            }}
-          >
-            {editCoverPreview || deck.coverImageUrl ? (
-              <img
-                src={editCoverPreview || deck.coverImageUrl || ""}
-                alt=""
-                style={{
-                  width: "76px",
-                  height: "76px",
-                  objectFit: "cover",
-                  borderRadius: "13px",
-                  border: "1px solid #E5E5EA",
-                }}
-              />
-            ) : (
-              <div
-                style={{
-                  width: "76px",
-                  height: "76px",
-                  borderRadius: "13px",
-                  background: "#F1F2EF",
-                  display: "grid",
-                  placeItems: "center",
-                  color: "#8B968C",
-                  fontSize: "26px",
-                }}
-              >
-                ▤
-              </div>
-            )}
-
-            <div style={{ minWidth: 0 }}>
-              <h1
-                style={{
-                  fontSize: "25px",
-                  fontWeight: 700,
-                  margin: 0,
-                  overflowWrap: "anywhere",
-                }}
-              >
-                {currentDeck}
-              </h1>
-
-              <p
-                style={{
-                  color: "#8E8E93",
-                  fontSize: "14px",
-                  marginTop: "5px",
-                }}
-              >
-                {deck.cards.length} {tx("deck.cards")}
-              </p>
-            </div>
-          </div>
-
-        </div>
-
-<section style={{ marginTop: 18, padding: 16, border: "1px solid #E5E5EA", borderRadius: 16, background: "#FFFFFF" }}>
-          <strong style={{ display: "block", marginBottom: 10 }}>学習モード</strong>
-          <div style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: 8 }}>
-            {([ ["50", "⚡ 50秒"], ["unlimited", "∞ 無制限チャレンジ"], ["normal", "通常学習"] ] as const).map(([value, label]) => (
-              <button key={value} type="button" data-observe={`モード：${label}`} onClick={() => startStudy(value)}
-                style={{ ...secondaryButtonStyle, padding: 12, gridColumn: value === "normal" ? "1 / -1" : undefined, border: challengeMode === value ? "2px solid #718675" : "1px solid #E5E5EA", background: challengeMode === value ? "#F1F5F1" : "white" }}>
-                {label}
-              </button>
-            ))}
-          </div>
-          <p style={{ fontSize: 12, color: "#777", marginBottom: 0 }}>ボタンを押すとすぐに開始します。通常学習はタイムアタックなしで、通常学習として記録します。無制限チャレンジは従来のQuick Challengeとして記録します。</p>
-        </section>
-        <button
-          data-observe="学習開始" onClick={() => startStudy(challengeMode)}
-          style={{
-            ...primaryButtonStyle,
-            width: "100%",
-            marginTop: "12px",
-            padding: "16px",
-            fontSize: "16px",
-          }}
-        >
-          {tx("deck.start")}
-        </button>
-
-<details style={{ marginTop: "18px", border: "1px solid #E5E5EA", borderRadius: "14px", background: "#FFFFFF", padding: "14px 16px" }}>
-          <summary style={{ cursor: "pointer", fontWeight: 700, fontSize: "14px" }}>詳細設定・管理（必要な時だけ）</summary>
-        <div
-          style={{
-            marginTop: "16px",
-            padding: "14px",
-            background: "#FAFAFC",
-            border: "1px solid #E5E5EA",
-            borderRadius: "12px",
-          }}
-        >
-          <p
-            style={{
-              fontSize: "13px",
-              fontWeight: 600,
-              margin: "0 0 8px",
-            }}
-          >
-            デッキアイコンの変更
-          </p>
-
-          <input
-            ref={editImageInputRef}
-            type="file"
-            accept="image/*"
-            onChange={updateExistingDeckCover}
-            style={{ display: "none" }}
-          />
-
-          <input
-            ref={editCameraInputRef}
-            type="file"
-            accept="image/*"
-            capture="environment"
-            onChange={updateExistingDeckCover}
-            style={{ display: "none" }}
-          />
-
-          <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
-            <button
-              type="button"
-              disabled={uploadingCover}
-              onClick={() => editImageInputRef.current?.click()}
-              style={{
-                ...secondaryButtonStyle,
-                padding: "8px 12px",
-                fontSize: "12px",
-              }}
-            >
-              写真を選択
-            </button>
-
-            <button
-              type="button"
-              disabled={uploadingCover}
-              onClick={() => editCameraInputRef.current?.click()}
-              style={{
-                ...secondaryButtonStyle,
-                padding: "8px 12px",
-                fontSize: "12px",
-              }}
-            >
-              カメラで撮影
-            </button>
-          </div>
-          {uploadingCover && (
-            <p style={{ margin: "10px 0 0", fontSize: "12px", color: "#718675" }}>
-              写真を保存しています…
-            </p>
-          )}
-        </div>
-
-        <div style={{ marginTop: "16px" }}>
-          <label
-            style={{
-              display: "block",
-              fontSize: "12px",
-              color: "#8E8E93",
-              marginBottom: "6px",
-            }}
-          >
-            音声の言語
-          </label>
-
-          <select
-            value={speechLanguage}
-            onChange={(event) =>
-              changeSpeechLanguage(event.target.value)
-            }
-            style={inputStyle}
-          >
-            {languageOptions.map(([code, label]) => (
-              <option key={code} value={code}>
-                {label}
-              </option>
-            ))}
-          </select>
-        </div>
-
-        <section
-          style={{
-            marginTop: "18px",
-            padding: "16px",
-            border: "1px solid #E5E5EA",
-            borderRadius: "14px",
-            background: "#FFFFFF",
-          }}
-        >
-          <div style={{ fontSize: "13px", fontWeight: 700, marginBottom: "10px" }}>学習スタイル</div>
-          <div style={{ display: "grid", gridTemplateColumns: "repeat(2,minmax(0,1fr))", gap: 8 }}>
-            {([{value:false,label:"通常カード"},{value:true,label:"🎮 4択クイズ"}] as const).map((item) => (
-              <button key={String(item.value)} type="button" onClick={() => setQuizMode(item.value)} style={{ padding: 11, borderRadius: 10, border: quizMode === item.value ? "2px solid #718675" : "1px solid #E5E5EA", background: quizMode === item.value ? "#F1F5F1" : "#FFFFFF", fontWeight: 700, cursor: "pointer" }}>{item.label}</button>
-            ))}
-          </div>
-          <div style={{ fontSize: "13px", fontWeight: 700, margin: "16px 0 10px" }}>出題方向</div>
-          <div style={{ display: "grid", gridTemplateColumns: "repeat(2,minmax(0,1fr))", gap: 8 }}>
-            {([{value:"foreign-to-japanese",label:"外国語 → 日本語"},{value:"japanese-to-foreign",label:"日本語 → 外国語"}] as const).map((item) => (
-              <button key={item.value} type="button" onClick={() => setQuizDirection(item.value)} style={{ padding: 11, borderRadius: 10, border: quizDirection === item.value ? "2px solid #718675" : "1px solid #E5E5EA", background: quizDirection === item.value ? "#F1F5F1" : "#FFFFFF", fontWeight: 700, cursor: "pointer" }}>{item.label}</button>
-            ))}
-          </div>
-          <div style={{ fontSize: "13px", fontWeight: 700, margin: "18px 0 10px" }}>
-            回答方式
-          </div>
-          <div style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: "8px" }}>
-            {([
-              ["2", "正解・不正解"],
-              ["4", "苦手・うろ覚え\n覚えた・完璧"],
-            ] as const).map(([value, label]) => (
-              <button
-                key={value}
-                type="button"
-                data-observe={`回答方式：${value}段階`} onClick={() => setAnswerMode(value)}
-                style={{
-                  padding: "11px 8px",
-                  borderRadius: "10px",
-                  border: answerMode === value ? "2px solid #718675" : "1px solid #E5E5EA",
-                  background: answerMode === value ? "#F1F5F1" : "#FFFFFF",
-                  color: "#1D1D1F",
-                  fontSize: "12px",
-                  fontWeight: 600,
-                  cursor: "pointer",
-                }}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-
-          <div style={{ fontSize: "13px", fontWeight: 700, margin: "18px 0 10px" }}>
-            学習する暗記レベル
-          </div>
-          <div
-            style={{
-              display: "grid",
-              gridTemplateColumns: "repeat(2, minmax(0, 1fr))",
-              gap: "7px",
-            }}
-          >
-            {([
-              ["all", "すべて"],
-              ["unlearned", "未学習だけ"],
-              ["weak", "苦手だけ"],
-              ["vague", "うろ覚えだけ"],
-              ["mistakes", "間違えた単語だけ"],
-            ] as const).map(([value, label]) => (
-              <button
-                key={value}
-                type="button"
-                data-observe={`暗記レベル：${label}`} onClick={() => setStudyStatusFilter(value)}
-                style={{
-                  padding: "11px 8px",
-                  borderRadius: "10px",
-                  border:
-                    studyStatusFilter === value
-                      ? "2px solid #718675"
-                      : "1px solid #E5E5EA",
-                  background:
-                    studyStatusFilter === value ? "#F1F5F1" : "#FFFFFF",
-                  color: "#1D1D1F",
-                  fontSize: "12px",
-                  fontWeight: 600,
-                  cursor: "pointer",
-                }}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-          <p style={{ margin: "9px 0 0", color: "#8E8E93", fontSize: "11px" }}>
-            選択した暗記レベルのカードから、指定した枚数を出題します。対象が指定枚数より少ない場合は、対象カードをすべて学習します。
-          </p>
-        </section>
-
-        <section style={{ marginTop: "18px", padding: "16px", border: "1px solid #E5E5EA", borderRadius: "14px", background: "#FFFFFF" }}>
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
-            <strong>📖 苦手単語帳（{getMistakeCards(deck,"all").length}語）</strong>
-            <button type="button" style={secondaryButtonStyle} data-observe="苦手一覧" onClick={() => setShowMistakeList((v) => !v)}>{showMistakeList ? "閉じる" : "一覧を見る"}</button>
-          </div>
-          <p style={{ fontSize: "12px", color: "#777" }}>過去に間違えた単語を自動収集。連続3回正解で克服済みになります。</p>
-          {showMistakeList && (
-            <div style={{ maxHeight: "320px", overflowY: "auto" }}>
-              {deck.cards.filter((card) => (card.incorrectCount || 0) > 0).sort((a, b) => (b.incorrectCount || 0) - (a.incorrectCount || 0)).map((card) => (
-                <div key={card.id} style={{ padding: "10px 0", borderBottom: "1px solid #eee" }}>
-                  <div style={{ display: "flex", justifyContent: "space-between", gap: "8px" }}>
-                    <strong>{card.front}</strong><span style={{ fontSize: "12px", color: (card.correctStreak || 0) >= 3 ? "#387A55" : "#A93226" }}>{(card.correctStreak || 0) >= 3 ? "克服済み" : `不正解 ${card.incorrectCount || 0}回`}</span>
-                  </div>
-                  <div style={{ fontSize: "12px", color: "#777" }}>{card.pinyin}　{card.japanese}</div>
-                </div>
-              ))}
-              {deck.cards.every((card) => !(card.incorrectCount || 0)) && <p>まだ間違えた単語はありません。</p>}
-            </div>
-          )}
-          <div style={{ marginTop: 12, display: "flex", flexDirection: "column", gap: 6 }}>
-            <label htmlFor="mistake-csv-scope" style={{ fontSize: 12, fontWeight: 600 }}>CSVに出力する苦手単語</label>
-            <select id="mistake-csv-scope" value={mistakeCsvScope} onChange={(event) => setMistakeCsvScope(event.target.value as "all" | "normal" | "quick")}
-              style={{ padding: "10px 12px", borderRadius: 10, border: "1px solid #D8DED9", background: "#fff", maxWidth: 350 }}>
-              <option value="all">すべて（通常学習＋タイムアタック）</option>
-              <option value="normal">通常学習で間違えた単語のみ</option>
-              <option value="quick">タイムアタックで間違えた単語のみ</option>
-            </select>
-            <span style={{ fontSize: 11, color: "#777" }}>対象 {getMistakeCards(deck, mistakeCsvScope).length}語。以前の学習履歴はモード不明のため「すべて」にのみ含まれます。</span>
-          </div>
-          <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", marginTop: "12px" }}>
-            <button type="button" style={secondaryButtonStyle} data-observe="学習用CSV" onClick={() => downloadMistakesCSV(deck, false, mistakeCsvScope)}>学習用CSV</button>
-            <button type="button" style={secondaryButtonStyle} data-observe="分析用CSV" onClick={() => downloadMistakesCSV(deck, true, mistakeCsvScope)}>分析用CSV</button>
-          </div>
-        </section>
-
-        
-
-        <div style={{ display: "flex", gap: "10px", marginTop: "10px" }}>
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept=".csv,text/csv"
-            onChange={importCSV}
-            style={{ display: "none" }}
-          />
-
-          <button
-            data-observe="CSVインポート" onClick={() => fileInputRef.current?.click()}
-            style={{ ...secondaryButtonStyle, flex: 1 }}
-          >
-            {tx("deck.csv")}
-          </button>
-
-          <button
-            data-observe="単語追加" onClick={openAddCard}
-            style={{ ...secondaryButtonStyle, flex: 1 }}
-          >
-            + {tx("deck.addWord")}
-          </button>
-        </div>
-        </details>
-
-        {showCardForm && (
-          <section
-            style={{
-              marginTop: "20px",
-              padding: "20px",
-              background: "#FFFFFF",
-              border: "1px solid #E5E5EA",
-              borderRadius: "15px",
-            }}
-          >
-            <h2 style={{ marginTop: 0, fontSize: "18px" }}>
-              {editingCardId
-                ? tx("deck.editWord")
-                : tx("deck.addWord")}
-            </h2>
-
-            <input
-              placeholder={tx("deck.word")}
-              value={cardFront}
-              onChange={(event) => setCardFront(event.target.value)}
-              style={inputStyle}
-            />
-
-            <input
-              placeholder={tx("deck.reading")}
-              value={cardPinyin}
-              onChange={(event) => setCardPinyin(event.target.value)}
-              style={inputStyle}
-            />
-
-            <input
-              placeholder={tx("deck.translation")}
-              value={cardJapanese}
-              onChange={(event) => setCardJapanese(event.target.value)}
-              style={inputStyle}
-            />
-
-            <input
-              placeholder={tx("deck.example")}
-              value={cardExample}
-              onChange={(event) => setCardExample(event.target.value)}
-              style={inputStyle}
-            />
-
-            <input
-              placeholder={tx("deck.exampleTranslation")}
-              value={cardExampleJapanese}
-              onChange={(event) =>
-                setCardExampleJapanese(event.target.value)
-              }
-              style={inputStyle}
-            />
-
-            {editingCardId && (() => {
-              const editingCard = deck.cards.find((item) => item.id === editingCardId);
-              if (!editingCard) return null;
-              const manualStatuses = [
-                { value: "unlearned" as LearningStatus, label: "未学習", days: null },
-                { value: "weak" as LearningStatus, label: "苦手", days: 1 },
-                { value: "vague" as LearningStatus, label: "うろ覚え", days: 3 },
-                { value: "learned" as LearningStatus, label: "覚えた", days: 5 },
-                { value: "perfect" as LearningStatus, label: "完璧", days: 7 },
-              ];
-              return (
-                <div style={{ margin: "8px 0 16px", padding: "14px", background: "#FAFAFC", border: "1px solid #E5E5EA", borderRadius: "12px" }}>
-                  <div style={{ fontSize: "13px", fontWeight: 700, marginBottom: "9px" }}>暗記レベルを変更</div>
-                  <div style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: "7px" }}>
-                    {manualStatuses.map((status) => (
-                      <button
-                        key={status.value}
-                        type="button"
-                        onClick={() => updateLearningStatus(editingCard.id, status.value)}
-                        style={{
-                          padding: "10px 8px",
-                          borderRadius: "9px",
-                          border: editingCard.learningStatus === status.value ? "2px solid #718675" : "1px solid #E5E5EA",
-                          background: editingCard.learningStatus === status.value ? "#F1F5F1" : "#FFFFFF",
-                          color: "#1D1D1F",
-                          fontSize: "12px",
-                          fontWeight: 600,
-                          cursor: "pointer",
-                        }}
-                      >
-                        {status.label}{status.days ? ` · ${status.days}日後` : ""}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              );
-            })()}
-
-            <div style={{ display: "flex", gap: "10px" }}>
-              <button
-                onClick={saveCard}
-                style={{ ...primaryButtonStyle, flex: 1 }}
-              >
-                {tx("deck.save")}
-              </button>
-
-              <button
-                onClick={resetCardForm}
-                style={{ ...secondaryButtonStyle, flex: 1 }}
-              >
-                {tx("common.cancel")}
-              </button>
-            </div>
-          </section>
-        )}
-
-        <section style={{ marginTop: "30px" }}>
-          <h2 style={{ fontSize: "18px", marginBottom: "13px" }}>
-            {tx("deck.list")}
-          </h2>
-
-          {deck.cards.length > 0 && (
-            <input
-              placeholder={tx("deck.search")}
-              value={cardSearch}
-              onChange={(event) => setCardSearch(event.target.value)}
-              style={{ ...inputStyle, background: "#FFFFFF" }}
-            />
-          )}
-
-          {deck.cards.length === 0 ? (
-            <div
-              style={{
-                padding: "30px 15px",
-                textAlign: "center",
-                background: "#FAFAFC",
-                border: "1px dashed #E5E5EA",
-                borderRadius: "14px",
-                color: "#8E8E93",
-              }}
-            >
-              {tx("deck.empty")}
-            </div>
-          ) : (
-            filteredCards.slice(0, cardListLimit).map((card) => (
-              <article
-                key={card.id}
-                style={{
-                  marginBottom: "10px",
-                  padding: "16px",
-                  background: "#FFFFFF",
-                  border: "1px solid #E5E5EA",
-                  borderRadius: "14px",
-                }}
-              >
-                <div
-                  style={{
-                    display: "flex",
-                    justifyContent: "space-between",
-                    gap: "12px",
-                  }}
-                >
-                  <div style={{ flex: 1, minWidth: 0 }}>
-                    <div
-                      style={{
-                        fontSize: "18px",
-                        fontWeight: 700,
-                        marginBottom: "4px",
-                        wordBreak: "break-word",
-                      }}
-                    >
-                      {card.front}
-                    </div>
-
-                    {card.pinyin && (
-                      <div
-                        style={{
-                          color: "#8E8E93",
-                          fontSize: "13px",
-                          marginBottom: "4px",
-                        }}
-                      >
-                        {card.pinyin}
-                      </div>
-                    )}
-
-                    {card.japanese && (
-                      <div style={{ fontSize: "15px", color: "#3A3A3C" }}>
-                        {card.japanese}
-                      </div>
-                    )}
-                  </div>
-
-                  <div
-                    style={{
-                      display: "flex",
-                      flexDirection: "column",
-                      gap: "6px",
-                    }}
-                  >
-                    <button
-                      onClick={() => openEditCard(card)}
-                      style={{
-                        ...secondaryButtonStyle,
-                        padding: "7px 10px",
-                        fontSize: "12px",
-                      }}
-                    >
-                      {tx("deck.edit")}
-                    </button>
-
-                    <button
-                      onClick={() => deleteCard(card.id)}
-                      style={{
-                        padding: "7px 10px",
-                        background: "#FDF2F2",
-                        border: "1px solid #F3D0D0",
-                        color: "#A93226",
-                        borderRadius: "8px",
-                        cursor: "pointer",
-                        fontWeight: 600,
-                        fontSize: "12px",
-                      }}
-                    >
-                      {tx("deck.delete")}
-                    </button>
-                  </div>
-                </div>
-              </article>
-            ))
-          )}
-          {filteredCards.length > cardListLimit && (
-            <button type="button" onClick={() => setCardListLimit((n) => n + 200)} style={{ ...secondaryButtonStyle, width: "100%", padding: "14px" }}>
-              もっと表示（残り {(filteredCards.length - cardListLimit).toLocaleString()} 件）
-            </button>
-          )}
-        </section>
-      </main>
-    );
-  }
-
-  const sortDecks = (deckList: Deck[]) => {
-    return [...deckList].sort(
-      (a, b) => (a.order ?? 0) - (b.order ?? 0)
-    );
-  };
-
-  const renderDeckCard = (deck: Deck, deckIndex: number, list: Deck[]) => {
-    const prediction = deckTimeEstimate(studyRecords, decks, deck, timeMode, timePeriod);
-    const reviewed = deck.cards.filter(c => (c.reviewCount ?? 0) > 0).length;
-    const mastered = deck.cards.filter(c => c.learningStatus === "learned" || c.learningStatus === "perfect").length;
-    const percent = deck.cards.length ? Math.round(mastered / deck.cards.length * 100) : 0;
-    const duplicates = duplicateDeckName === deck.name ? getDuplicateCardGroups(deck.name).length : 0;
-    const lang = languageOptions.find(([code]) => code === deck.language)?.[1] ?? deck.language;
-    return (
-      <article key={deck.name} style={{border:"1px solid #E2E8E4", borderRadius:14, background:"#FFFFFF", marginBottom:10, overflow:"hidden"}}>
-        <button type="button" data-observe="デッキを開く" onClick={() => {autoStartRef.current = true; setCurrentDeck(deck.name); setStudyStatusFilter("all"); setDeckOpen(true);}} style={{display:"flex",alignItems:"center",gap:12,width:"100%",padding:14,border:0,background:"white",textAlign:"left",cursor:"pointer",color:"#26372D"}}>
-          {deck.coverImageUrl ? <img src={deck.coverImageUrl} alt="" style={{width:48,height:48,borderRadius:10,objectFit:"cover",flexShrink:0}}/> : <span style={{width:48,height:48,borderRadius:10,background:"#EDF3EF",display:"grid",placeItems:"center",flexShrink:0,fontSize:14,fontWeight:700,color:"#456B55"}}>{deck.language.split("-")[0].toUpperCase()}</span>}
-          <span style={{flex:1,minWidth:0}}><strong style={{display:"block",fontSize:16,overflowWrap:"anywhere",lineHeight:1.4}}>{deck.name}</strong><span style={{display:"block",fontSize:12,color:"#68766D",marginTop:5}}>{lang} · {deck.cards.length.toLocaleString()}語</span></span>
-          <span style={{textAlign:"right",flexShrink:0}}><small style={{display:"block",color:"#68766D",fontSize:11}}>全範囲1周</small><strong style={{display:"block",fontSize:15,color:"#456B55",marginTop:4}}>{timeFormat(estimateTime(prediction.speed,deck.cards.length))}</strong>{prediction.label && <small style={{fontSize:10,color:"#68766D"}}>{prediction.label}</small>}</span><span aria-hidden="true" style={{color:"#87948B",fontSize:20}}>›</span>
-        </button>
-        <div style={{padding:"0 14px 12px",display:"flex",gap:8,flexWrap:"wrap"}}>
-          <button type="button" style={secondaryButtonStyle} onClick={()=>{autoStartRef.current=false;setCurrentDeck(deck.name);setStudyStatusFilter("all");setDeckOpen(true);}}>デッキ詳細・設定</button>
-          </div>
-        <div style={{padding:"0 14px 12px"}}><div style={{display:"flex",justifyContent:"space-between",gap:8,fontSize:11,color:"#68766D",marginBottom:6}}><span>学習済み {reviewed}/{deck.cards.length}</span><span>覚えた・完璧 {percent}%</span></div><div role="progressbar" aria-label="覚えた・完璧の割合" aria-valuenow={percent} aria-valuemin={0} aria-valuemax={100} style={{height:5,background:"#E9EEEA",borderRadius:5,overflow:"hidden"}}><div style={{width:`${percent}%`,height:"100%",background:"#718675"}}/></div></div>
-        <details style={{borderTop:"1px solid #EDF0ED",padding:"9px 14px",fontSize:12,color:"#526B58"}}><summary style={{cursor:"pointer",fontWeight:600}}>デッキ管理{duplicates > 0 ? ` · 重複候補 ${duplicates}組` : ""}</summary><div style={{display:"flex",flexWrap:"wrap",gap:8,alignItems:"center",marginTop:12}}>
-          <button type="button" style={secondaryButtonStyle} disabled={deckIndex===0} onClick={()=>moveDeckOrder(list,deckIndex,"up")} aria-label="上に移動">↑</button><button type="button" style={secondaryButtonStyle} disabled={deckIndex===list.length-1} onClick={()=>moveDeckOrder(list,deckIndex,"down")} aria-label="下に移動">↓</button>
-          <button type="button" style={{...secondaryButtonStyle,fontSize:12}} data-observe="重複チェック" onClick={()=>{setEditingDuplicateCard(null);setDuplicateDeckName(deck.name);}}>重複チェック</button>
-          <select aria-label="フォルダを移動" value={deck.folderId||""} onChange={e=>moveDeck(deck.name,e.target.value||null)} style={{...secondaryButtonStyle,maxWidth:"100%",fontSize:12}}><option value="">{tx("folder.uncategorized")}</option>{folders.map(f=><option key={f.id} value={f.id}>{f.name}</option>)}</select>
-          <button type="button" onClick={()=>deleteDeck(deck.name)} style={{...secondaryButtonStyle,color:"#B34A4A",fontSize:12}}>削除</button>
-        </div></details>
-      </article>
-    );
-  };
-
-  const duplicateGroups = getDuplicateCardGroups(duplicateDeckName);
-  const duplicateDeck = decks.find((deck) => deck.name === duplicateDeckName);
-  const exactDuplicateCount = duplicateDeck ? getExactDuplicateIds(duplicateDeck).size : 0;
 
   return (
-    <main
-      style={{
-        minHeight: "100vh",
-        background: "#FFFFFF",
-        maxWidth: "900px",
-        margin: "0 auto",
-        padding: "35px 20px 60px",
-        fontFamily: "sans-serif",
-        color: "#1D1D1F",
-      }}
-    >
-      <header
-        style={{
-          marginBottom: "28px",
-          paddingBottom: "20px",
-          borderBottom: "1px solid #E5E5EA",
-          display: "flex",
-          justifyContent: "space-between",
-          alignItems: "flex-start",
-          gap: "12px",
-        }}
-      >
-        <div>
-          <p
-            style={{
-              margin: 0,
-              color: "#8E8E93",
-              fontSize: "11px",
-              fontWeight: 700,
-              letterSpacing: "0.12em",
-            }}
-          >
-            DECK WORKSPACE
-          </p>
+    <main className="vocab-page">
+      {loadError && <p className="error">{loadError}</p>}
+      {message && view !== "study" && <p className="notice">{message}</p>}
 
-          <h1
-            style={{
-              margin: "6px 0 0",
-              fontSize: "27px",
-              fontWeight: 700,
-              letterSpacing: "-0.03em",
-            }}
-          >
-            {tx("deck.manage")}
-          </h1>
-
-          <p
-            style={{
-              margin: "7px 0 0",
-              color: "#8E8E93",
-              fontSize: "13px",
-              lineHeight: 1.6,
-            }}
-          >
-            {tx("deck.description")}
-          </p>
-        </div>
-
-      </header>
-
-      {(() => {
-        const nowDate = new Date();
-        const dayIndex = Math.floor(Date.UTC(nowDate.getFullYear(), nowDate.getMonth(), nowDate.getDate()) / 86400000);
-        const focusOptions = [
-          { label: "⚡ 50秒チャレンジ", filter: "all", description: "いつもの50秒で、サクッと1セット" },
-          { label: "🎯 苦手だけ復習", filter: "weak", description: "苦手な単語だけを集中して" },
-          { label: "🌱 新しい単語", filter: "unlearned", description: "まだ見ていない単語に出会う" },
-          { label: "🔁 間違えた単語だけ", filter: "mistakes", description: "まちがえた単語をもう一度" },
-        ] as const;
-        const focus = focusOptions[dayIndex % focusOptions.length];
-        const candidates = decks.filter((d) => d.cards.length > 0);
-        const recommended =
-          candidates.find((d) =>
-            d.cards.some((c) => {
-              const s = c.learningStatus ?? "unlearned";
-              return s !== "learned" && s !== "perfect";
-            })
-          ) ?? candidates[0];
-        const countFor = (f: string): number => {
-          if (!recommended) return 0;
-          if (f === "all") return recommended.cards.length;
-          if (f === "mistakes") return getMistakeCards(recommended, "all").length;
-          return recommended.cards.filter((c) => (c.learningStatus ?? "unlearned") === f).length;
-        };
-        const focusCount = countFor(focus.filter);
-        const activeFocus = focusCount > 0 ? focus : focusOptions[0];
-        const activeFilter: "all" | "unlearned" | "weak" | "mistakes" =
-          focusCount > 0 ? focus.filter : "all";
-        const xp = lifeState?.xp ?? 0;
-        const coins = lifeState?.coins ?? 0;
-        const level = Math.floor(xp / 100) + 1;
-        const xpInLevel = xp % 100;
-        return (
-          <section style={{ margin: "0 0 16px", padding: "20px", border: "1px solid #E2E8E4", borderRadius: "16px", background: "#F4F7F4" }}>
-            <p style={{ margin: 0, fontSize: "11px", fontWeight: 700, letterSpacing: "0.12em", color: "#68766D" }}>今日の学習</p>
-            {recommended ? (
-              <>
-                <div style={{ marginTop: "10px", fontSize: "15px", fontWeight: 700, color: "#345640" }}>
-                  今日のおすすめ：{activeFocus.label}
-                </div>
-                <p style={{ margin: "5px 0 0", fontSize: "13px", color: "#68766D" }}>{activeFocus.description}</p>
-                <button
-                  type="button"
-                  data-observe="今日のおすすめデッキを開く"
-                  onClick={() => {
-                    autoStartRef.current = true;
-                    setCurrentDeck(recommended.name);
-                    setSpeechLanguage(recommended.language);
-                    setStudyStatusFilter(activeFilter);
-                    setDeckOpen(true);
-                  }}
-                  style={{ ...primaryButtonStyle, width: "100%", marginTop: "14px", padding: "16px", fontSize: "16px", background: "var(--anki-theme-color)" }}
-                >
-                  ▶ {recommended.name} をはじめる（{recommended.cards.length.toLocaleString()}語）
-                </button>
-              </>
-            ) : (
-              <p style={{ margin: "10px 0 0", fontSize: "13px", color: "#68766D" }}>デッキを追加すると、ここからすぐ学習をはじめられます。</p>
-            )}
-            {lifeState && (
-              <div style={{ marginTop: "18px", padding: "16px", border: "1px solid #E2E8E4", borderRadius: "14px", background: "#FFFFFF" }}>
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: "8px", flexWrap: "wrap" }}>
-                  <strong style={{ fontSize: "16px" }}>⭐ Lv.{level} {learnerTitle(level)}</strong>
-                  <span style={{ fontSize: "13px", color: "#68766D" }}>{xp.toLocaleString()} XP ・ 🪙 {coins.toLocaleString()} コイン</span>
-                </div>
-                <div role="progressbar" aria-label="次のレベルまでの進捗" aria-valuenow={xpInLevel} aria-valuemin={0} aria-valuemax={100} style={{ height: "8px", background: "#E9EEEA", borderRadius: "8px", overflow: "hidden", marginTop: "10px" }}>
-                  <div style={{ width: `${xpInLevel}%`, height: "100%", background: "var(--anki-theme-color)", borderRadius: "8px" }} />
-                </div>
-                <p style={{ margin: "7px 0 0", fontSize: "12px", color: "#68766D" }}>次のレベルまで あと {100 - xpInLevel} XP</p>
-                <div style={{ marginTop: "14px", fontSize: "13px", fontWeight: 700 }}>🎁 ごほうび：テーマカラー</div>
-                <div style={{ display: "flex", gap: "10px", flexWrap: "wrap", marginTop: "10px" }}>
-                  {themeUnlocks.map((u) => {
-                    const unlocked = level >= u.level;
-                    const selected = themeColor.toLowerCase() === u.color.toLowerCase();
-                    return (
-                      <div key={u.color} style={{ width: "64px", textAlign: "center" }}>
-                        {unlocked ? (
-                          <button
-                            type="button"
-                            onClick={() => applyThemeColor(u.color)}
-                            aria-label={`${u.name}を適用する`}
-                            style={{ width: "44px", height: "44px", borderRadius: "50%", background: u.color, border: selected ? "3px solid #1D1D1F" : "2px solid #FFFFFF", boxShadow: "0 0 0 1px #D8DED9", cursor: "pointer", padding: 0 }}
-                          />
-                        ) : (
-                          <div style={{ width: "44px", height: "44px", borderRadius: "50%", background: u.color, opacity: 0.3, margin: "0 auto", display: "grid", placeItems: "center", fontSize: "11px", fontWeight: 700, color: "#1D1D1F" }}>
-                            Lv{u.level}
-                          </div>
-                        )}
-                        <div style={{ fontSize: "10px", color: "#68766D", marginTop: "4px", lineHeight: 1.35 }}>
-                          {u.name}
-                          <br />
-                          {unlocked ? (selected ? "使用中" : "タップで適用") : `Lv${u.level}で解放`}
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
-            {lifeState && (() => {
-              const today = localTodayString();
-              const studiedToday = lifeState.lastStudyDate === today;
-              const claimedToday = shadeLastClaim === today;
-              const todayEntry = shadeCollection.find((e) => e.date === today);
-              const todayShade =
-                shadePool.find((s) => s.id === drawnShadeId) ??
-                (todayEntry ? shadePool.find((s) => s.id === todayEntry.id) : undefined);
-              const ownedShadeIds = new Set(shadeCollection.map((e) => e.id));
-              return (
-                <>
-                  <div style={{ marginTop: "14px", padding: "16px", border: "1px solid #EFE0E4", borderRadius: "14px", background: "#FFF9FA" }}>
-                    <div style={{ fontSize: "13px", fontWeight: 700 }}>💄 今日のひと塗り</div>
-                    {todayShade ? (
-                      <div style={{ display: "flex", gap: "12px", alignItems: "center", marginTop: "12px" }}>
-                        <span style={{ width: "56px", height: "56px", borderRadius: "50%", background: todayShade.color, border: "2px solid #FFFFFF", boxShadow: "0 0 0 1px #E3D5D9", flexShrink: 0 }} />
-                        <div style={{ minWidth: 0 }}>
-                          <div style={{ fontSize: "15px", fontWeight: 700 }}>{todayShade.name}</div>
-                          <div style={{ fontSize: "12px", color: "#68766D", marginTop: "2px" }}>{todayShade.color}</div>
-                          <p style={{ margin: "6px 0 0", fontSize: "13px" }}>{todayShade.phrase}</p>
-                          <p style={{ margin: "2px 0 0", fontSize: "12px", color: "#68766D" }}>{todayShade.phraseJa}</p>
-                        </div>
-                      </div>
-                    ) : studiedToday && !claimedToday ? (
-                      <>
-                        <p style={{ margin: "8px 0 0", fontSize: "13px", color: "#68766D" }}>今日の学習、おつかれさま。仕上げにひと塗りどうぞ。</p>
-                        <button
-                          type="button"
-                          onClick={claimDailyShade}
-                          style={{ ...primaryButtonStyle, width: "100%", marginTop: "12px", padding: "13px", fontSize: "15px", background: "var(--anki-theme-color)" }}
-                        >
-                          💄 今日のひと塗りを受け取る
-                        </button>
-                      </>
-                    ) : (
-                      <p style={{ margin: "8px 0 0", fontSize: "13px", color: "#68766D" }}>今日1回学習すると、今日のひと塗りが受け取れます（50秒だけでもOK）。</p>
-                    )}
-                    <details style={{ marginTop: "12px" }}>
-                      <summary style={{ cursor: "pointer", fontSize: "13px", fontWeight: 600, color: "#8A5A68" }}>🎨 ごほうびコレクション（{ownedShadeIds.size}/{shadePool.length}）</summary>
-                      {ownedShadeIds.size === 0 ? (
-                        <p style={{ margin: "8px 0 0", fontSize: "12px", color: "#68766D" }}>まだ色がありません。今日のひと塗りから集めはじめましょう。</p>
-                      ) : (
-                        <div style={{ display: "flex", gap: "10px", flexWrap: "wrap", marginTop: "10px" }}>
-                          {shadePool.filter((s) => ownedShadeIds.has(s.id)).map((s) => (
-                            <div key={s.id} style={{ width: "60px", textAlign: "center" }}>
-                              <div style={{ width: "40px", height: "40px", borderRadius: "50%", background: s.color, border: "2px solid #FFFFFF", boxShadow: "0 0 0 1px #E3D5D9", margin: "0 auto" }} />
-                              <div style={{ fontSize: "10px", color: "#68766D", marginTop: "4px", lineHeight: 1.35 }}>{s.name}</div>
-                            </div>
-                          ))}
-                        </div>
-                      )}
-                    </details>
-                  </div>
-                  <div style={{ marginTop: "14px", padding: "16px", border: "1px solid #E2E8E4", borderRadius: "14px", background: "#FFFFFF" }}>
-                    <div style={{ display: "flex", gap: "12px", alignItems: "center" }}>
-                      <span style={{ position: "relative", width: "48px", height: "48px", borderRadius: "14px", background: "var(--anki-theme-color)", color: "#FFFFFF", display: "grid", placeItems: "center", fontSize: "20px", fontWeight: 600, flexShrink: 0 }}>
-                        A
-                        {avatarAccessory && (
-                          <span style={{ position: "absolute", right: "-7px", bottom: "-7px", fontSize: "17px", background: "#FFFFFF", borderRadius: "50%", width: "24px", height: "24px", display: "grid", placeItems: "center", boxShadow: "0 1px 3px rgba(0,0,0,0.18)" }}>{avatarAccessory}</span>
-                        )}
-                      </span>
-                      <div>
-                        <div style={{ fontSize: "13px", fontWeight: 700 }}>👗 今日のおしゃれ</div>
-                        <p style={{ margin: "3px 0 0", fontSize: "12px", color: "#68766D" }}>レベルで解放されるアクセサリー。気分で着せ替えてみてね。</p>
-                      </div>
-                    </div>
-                    <div style={{ display: "flex", gap: "10px", flexWrap: "wrap", marginTop: "12px", alignItems: "flex-start" }}>
-                      <div style={{ width: "52px", textAlign: "center" }}>
-                        <button
-                          type="button"
-                          onClick={() => equipAccessory("")}
-                          aria-label="アクセサリーを外す"
-                          style={{ width: "40px", height: "40px", borderRadius: "50%", background: "#F1F1EF", border: avatarAccessory === "" ? "3px solid #1D1D1F" : "2px solid #FFFFFF", boxShadow: "0 0 0 1px #D8DED9", cursor: "pointer", fontSize: "13px", padding: 0 }}
-                        >
-                          ✕
-                        </button>
-                        <div style={{ fontSize: "10px", color: "#68766D", marginTop: "4px", lineHeight: 1.35 }}>なし</div>
-                      </div>
-                      {accessoryUnlocks.map((a) => {
-                        const unlocked = level >= a.level;
-                        const equipped = avatarAccessory === a.emoji;
-                        return (
-                          <div key={a.emoji} style={{ width: "52px", textAlign: "center" }}>
-                            {unlocked ? (
-                              <button
-                                type="button"
-                                onClick={() => equipAccessory(a.emoji)}
-                                aria-label={`${a.name}を装備する`}
-                                style={{ width: "40px", height: "40px", borderRadius: "50%", background: "#FFF6E8", border: equipped ? "3px solid #1D1D1F" : "2px solid #FFFFFF", boxShadow: "0 0 0 1px #D8DED9", cursor: "pointer", fontSize: "19px", padding: 0 }}
-                              >
-                                {a.emoji}
-                              </button>
-                            ) : (
-                              <div style={{ width: "40px", height: "40px", borderRadius: "50%", background: "#F4F4F2", margin: "0 auto", display: "grid", placeItems: "center", fontSize: "11px", fontWeight: 700, color: "#8E8E93" }}>
-                                Lv{a.level}
-                              </div>
-                            )}
-                            <div style={{ fontSize: "10px", color: "#68766D", marginTop: "4px", lineHeight: 1.35 }}>
-                              {a.name}
-                              <br />
-                              {unlocked ? (equipped ? "装備中" : "タップで装備") : `Lv${a.level}で解放`}
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </div>
-                </>
-              );
-            })()}
-          </section>
-        );
-      })()}
-      <details onToggle={(e) => setAnalyticsOpen((e.currentTarget as HTMLDetailsElement).open)} style={{margin:"0 0 16px",border:"1px solid #E5E5EA",borderRadius:12,padding:"12px 16px",background:"white"}}>
-        <summary data-observe="Learning Observatory" style={{cursor:"pointer",fontWeight:600,fontSize:15,color:"#51458B"}}>◉ Learning Observatory（分析・管理／必要な時だけ）</summary>
-      {analyticsOpen && <LearningTimeAnalytics decks={decks} records={studyRecords} mode={timeMode} setMode={setTimeMode} period={timePeriod} setPeriod={setTimePeriod} mistakes={d=>getMistakeCards(d,"all").length} openDeck={(d,weak)=>{autoStartRef.current=true;setCurrentDeck(d.name);setSpeechLanguage(d.language);setStudyStatusFilter(weak?"mistakes":"all");setDeckOpen(true);}} />}
-      </details>
-      {/* 重複チェック・自動一括削除モーダル */}
-      {duplicateDeck && (
-        <div
-          style={{
-            position: "fixed",
-            inset: 0,
-            background: "rgba(0,0,0,0.4)",
-            backdropFilter: "blur(6px)",
-            display: "flex",
-            justifyContent: "center",
-            alignItems: "center",
-            zIndex: 9999,
-            padding: "20px",
-          }}
-        >
-          <div
-            style={{
-              width: "100%",
-              maxWidth: "760px",
-              maxHeight: "85vh",
-              background: "#FFFFFF",
-              borderRadius: "20px",
-              padding: "24px",
-              boxShadow: "0 20px 40px rgba(0,0,0,0.15)",
-              display: "flex",
-              flexDirection: "column",
-              boxSizing: "border-box",
-            }}
-          >
-            <div
-              style={{
-                display: "flex",
-                justifyContent: "space-between",
-                alignItems: "center",
-                marginBottom: "16px",
-                paddingBottom: "12px",
-                borderBottom: "1px solid #E5E5EA",
-                gap: "10px",
-              }}
-            >
-              <div>
-                <h2 style={{ margin: 0, fontSize: "20px", fontWeight: 700 }}>
-                  {duplicateDeck.name}：重複チェック
-                </h2>
-                <p style={{ margin: "4px 0 0", fontSize: "13px", color: "#8E8E93" }}>
-                  全 {duplicateDeck.cards.length} 枚 ／ 重複 {duplicateGroups.length} グループ ／ 余分なカード {duplicateGroups.reduce((sum, group) => sum + group.items.length - 1, 0)} 枚 ／ 完全一致の削除候補 {exactDuplicateCount} 枚
-                </p>
-              </div>
-
-              <div style={{ display: "flex", gap: "8px", flexShrink: 0 }}>
-                {duplicateGroups.length > 0 && (
-                  <button type="button" onClick={autoRemoveSameFrontDuplicates}
-                    disabled={duplicateBusy} style={{ ...secondaryButtonStyle, background: "#A93226", color: "#FFFFFF" }}>
-                    {duplicateBusy ? "保存中…" : `同じ単語を一括削除 (${duplicateGroups.reduce((sum, group) => sum + group.items.length - 1, 0)}枚)`}
-                  </button>
-                )}
-                {exactDuplicateCount > 0 && (
-                  <button
-                    onClick={autoRemoveExactDuplicates}
-                    disabled={duplicateBusy}
-                    style={{
-                      padding: "10px 14px",
-                      background: "#A93226",
-                      color: "#FFFFFF",
-                      border: "none",
-                      borderRadius: "10px",
-                      fontWeight: 600,
-                      fontSize: "13px",
-                      cursor: "pointer",
-                    }}
-                  >
-                    完全重複を一括削除
-                  </button>
-                )}
-
-                <button
-                  disabled={duplicateBusy}
-                  onClick={() => {
-                    setDuplicateDeckName(null);
-                    setEditingDuplicateCard(null);
-                  }}
-                  style={secondaryButtonStyle}
-                >
-                  閉じる
-                </button>
-              </div>
-            </div>
-
-            <div style={{ flex: 1, overflowY: "auto", paddingRight: "4px" }}>
-              {duplicateGroups.length === 0 ? (
-                <div
-                  style={{
-                    padding: "40px 20px",
-                    textAlign: "center",
-                    color: "#8E8E93",
-                    fontSize: "14px",
-                  }}
-                >
-                  🎉 このデッキに重複した単語は見つかりませんでした！
-                </div>
-              ) : (
-                duplicateGroups.map((group) => (
-                  <div
-                    key={group.key}
-                    style={{
-                      marginBottom: "18px",
-                      padding: "16px",
-                      background: "#FAFAFC",
-                      border: "1px solid #E5E5EA",
-                      borderRadius: "14px",
-                    }}
-                  >
-                    <div
-                      style={{
-                        fontSize: "17px",
-                        fontWeight: 700,
-                        marginBottom: "12px",
-                        color: "#A93226",
-                        display: "flex",
-                        alignItems: "center",
-                        gap: "8px",
-                      }}
-                    >
-                      <span>重複単語: 「{group.items[0].card.front}」</span>
-                      <span
-                        style={{
-                          fontSize: "12px",
-                          fontWeight: 500,
-                          color: "#8E8E93",
-                        }}
-                      >
-                        ({group.items.length}件検出)
-                      </span>
-                    </div>
-
-                    <div
-                      style={{
-                        display: "grid",
-                        gridTemplateColumns: "repeat(auto-fit, minmax(280px, 1fr))",
-                        gap: "10px",
-                      }}
-                    >
-                      {group.items.map(({ deckName, card }) => {
-                        const isEditing =
-                          editingDuplicateCard?.card.id === card.id &&
-                          editingDuplicateCard?.deckName === deckName;
-
-                        return (
-                          <div
-                            key={`${deckName}-${card.id}`}
-                            style={{
-                              padding: "14px",
-                              background: "#FFFFFF",
-                              border: "1px solid #E5E5EA",
-                              borderRadius: "12px",
-                              display: "flex",
-                              flexDirection: "column",
-                              justifyContent: "space-between",
-                            }}
-                          >
-                            <div>
-                              <div
-                                style={{
-                                  fontSize: "11px",
-                                  fontWeight: 700,
-                                  color: "#718675",
-                                  marginBottom: "6px",
-                                  background: "#F1F5F1",
-                                  padding: "3px 8px",
-                                  borderRadius: "6px",
-                                  display: "inline-block",
-                                }}
-                              >
-                                デッキ: {deckName}
-                              </div>
-
-                              {!isEditing ? (
-                                <>
-                                  <div
-                                    style={{
-                                      fontSize: "16px",
-                                      fontWeight: 700,
-                                      margin: "6px 0 2px",
-                                    }}
-                                  >
-                                    {card.front}
-                                  </div>
-                                  <div
-                                    style={{
-                                      fontSize: "13px",
-                                      color: "#8E8E93",
-                                      marginBottom: "4px",
-                                    }}
-                                  >
-                                    読み: {card.pinyin || "未設定"}
-                                  </div>
-                                  <div
-                                    style={{
-                                      fontSize: "14px",
-                                      color: "#1D1D1F",
-                                      marginBottom: "6px",
-                                    }}
-                                  >
-                                    訳: {card.japanese || "未設定"}
-                                  </div>
-                                  {card.example && (
-                                    <div
-                                      style={{
-                                        fontSize: "12px",
-                                        color: "#555",
-                                        fontStyle: "italic",
-                                      }}
-                                    >
-                                      例: {card.example}
-                                    </div>
-                                  )}
-                                  {card.exampleJapanese && <div style={{ fontSize: "12px", color: "#555" }}>{card.exampleJapanese}</div>}
-                                </>
-                              ) : (
-                                <div style={{ marginTop: "10px" }}>
-                                  <label style={{ fontSize: "11px", color: "#8E8E93" }}>単語</label>
-                                  <input
-                                    value={editingDuplicateCard.card.front}
-                                    onChange={(e) =>
-                                      setEditingDuplicateCard({
-                                        ...editingDuplicateCard,
-                                        card: {
-                                          ...editingDuplicateCard.card,
-                                          front: e.target.value,
-                                        },
-                                      })
-                                    }
-                                    style={{ ...inputStyle, padding: "8px", fontSize: "13px" }}
-                                  />
-
-                                  <label style={{ fontSize: "11px", color: "#8E8E93" }}>読み</label>
-                                  <input
-                                    value={editingDuplicateCard.card.pinyin}
-                                    onChange={(e) =>
-                                      setEditingDuplicateCard({
-                                        ...editingDuplicateCard,
-                                        card: {
-                                          ...editingDuplicateCard.card,
-                                          pinyin: e.target.value,
-                                        },
-                                      })
-                                    }
-                                    style={{ ...inputStyle, padding: "8px", fontSize: "13px" }}
-                                  />
-
-                                  <label style={{ fontSize: "11px", color: "#8E8E93" }}>日本語訳</label>
-                                  <input
-                                    value={editingDuplicateCard.card.japanese}
-                                    onChange={(e) =>
-                                      setEditingDuplicateCard({
-                                        ...editingDuplicateCard,
-                                        card: {
-                                          ...editingDuplicateCard.card,
-                                          japanese: e.target.value,
-                                        },
-                                      })
-                                    }
-                                    style={{ ...inputStyle, padding: "8px", fontSize: "13px" }}
-                                  />
-
-                                  <label style={{ fontSize: "11px", color: "#8E8E93" }}>例文</label>
-                                  <input
-                                    value={editingDuplicateCard.card.example}
-                                    onChange={(e) =>
-                                      setEditingDuplicateCard({
-                                        ...editingDuplicateCard,
-                                        card: {
-                                          ...editingDuplicateCard.card,
-                                          example: e.target.value,
-                                        },
-                                      })
-                                    }
-                                    style={{ ...inputStyle, padding: "8px", fontSize: "13px" }}
-                                  />
-                                  <label style={{ fontSize: "11px", color: "#8E8E93" }}>例文の日本語訳</label>
-                                  <input value={editingDuplicateCard.card.exampleJapanese ?? ""}
-                                    onChange={(e) => setEditingDuplicateCard({ ...editingDuplicateCard, card: { ...editingDuplicateCard.card, exampleJapanese: e.target.value } })}
-                                    style={{ ...inputStyle, padding: "8px", fontSize: "13px" }} />
-                                  <button type="button" disabled={duplicateBusy} onClick={() => setEditingDuplicateCard(null)} style={secondaryButtonStyle}>キャンセル</button>
-                                </div>
-                              )}
-                            </div>
-
-                            <div
-                              style={{
-                                display: "flex",
-                                gap: "6px",
-                                marginTop: "12px",
-                                paddingTop: "8px",
-                                borderTop: "1px solid #F0F0F2",
-                              }}
-                            >
-                              {!isEditing ? (
-                                <button
-                                  onClick={() =>
-                                    setEditingDuplicateCard({
-                                      deckName,
-                                      card: { ...card },
-                                    })
-                                  }
-                                  style={{
-                                    ...secondaryButtonStyle,
-                                    flex: 1,
-                                    padding: "6px 8px",
-                                    fontSize: "12px",
-                                  }}
-                                >
-                                  編集
-                                </button>
-                              ) : (
-                                <button
-                                  disabled={duplicateBusy}
-                                  onClick={() =>
-                                    saveDuplicateCardEdit(
-                                      deckName,
-                                      editingDuplicateCard.card
-                                    )
-                                  }
-                                  style={{
-                                    ...primaryButtonStyle,
-                                    flex: 1,
-                                    padding: "6px 8px",
-                                    fontSize: "12px",
-                                  }}
-                                >
-                                  保存
-                                </button>
-                              )}
-
-                              <button
-                                disabled={duplicateBusy}
-                                onClick={() =>
-                                  deleteDuplicateCard(deckName, card.id)
-                                }
-                                style={{
-                                  padding: "6px 8px",
-                                  background: "#FDF2F2",
-                                  border: "1px solid #F3D0D0",
-                                  color: "#A93226",
-                                  borderRadius: "8px",
-                                  cursor: "pointer",
-                                  fontWeight: 600,
-                                  fontSize: "12px",
-                                }}
-                              >
-                                削除
-                              </button>
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </div>
-                ))
-              )}
-            </div>
+      {view === "home" && (
+        <>
+          <div className="home-top-row">
+            <a className="gear-btn" href="/settings" aria-label={t.settings} title={t.settings}>⚙</a>
           </div>
-        </div>
-      )}
+          <a className="record-card" href="/study-data">
+            <span className="record-icon" aria-hidden>▥</span>
+            <span>
+              <strong>{t.record}</strong>
+              <small>{t.today} {todayStats.answered}{t.cardsUnit}・{t.streak} {todayStats.streak}{t.daysUnit}・{t.accuracy} {todayStats.rate}%・Lv.{levelOf(totalXp)}</small>
+            </span>
+            <span className="chev" aria-hidden>›</span>
+          </a>
 
-      <section style={{margin:"20px 0",background:"#FFFFFF",border:"1px solid #E2E8E4",borderRadius:14,padding:16}}>
-        <div style={{display:"flex",flexWrap:"wrap",gap:20,marginBottom:12,color:"#456B55"}}><span><strong style={{fontSize:22}}>{decks.length}</strong> デッキ</span><span><strong style={{fontSize:22}}>{decks.reduce((n,d)=>n+d.cards.length,0).toLocaleString()}</strong> 語</span></div>
-        <input aria-label="デッキ名で検索" placeholder="デッキ名で検索…" value={deckQuery} onChange={e=>setDeckQuery(e.target.value)} style={{...inputStyle,marginBottom:0}}/>
-        {deckQuery.trim() && !decks.some(d=>d.name.toLowerCase().includes(deckQuery.trim().toLowerCase())) && <p style={{fontSize:13,color:"#68766D"}}>一致するデッキがありません。</p>}
-      </section>
-      {folders.map((folder, folderIndex) => {
-        const folderDecks = sortDecks(
-          decks.filter((deck) => deck.folderId === folder.id)
-        );
+          <div className="heading-row">
+            <div>
+              <h1>{t.wordDecks}</h1>
+              <p className="muted">{t.all}{decks.length}{t.decksUnit}・{t.total}{totalWords.toLocaleString()}{t.wordsUnit}</p>
+            </div>
+            <button type="button" className="pill-btn" onClick={() => setShowNewDeck((v) => !v)}>＋ {t.newDeck}</button>
+          </div>
 
-        if (deckQuery.trim() && !folderDecks.some(d=>d.name.toLowerCase().includes(deckQuery.trim().toLowerCase()))) return null;
-        return (
-          <section
-            key={folder.id}
-            style={{
-              border: "1px solid #E5E5EA",
-              borderRadius: "16px",
-              padding: "18px",
-              marginBottom: "16px",
-              background: "#FFFFFF",
-            }}
-          >
-            <div
-              style={{
-                display: "flex",
-                justifyContent: "space-between",
-                alignItems: "center",
-                marginBottom: "15px",
-              }}
-            >
-              <div
-                style={{
-                  display: "flex",
-                  alignItems: "center",
-                  gap: "10px",
-                }}
-              >
-                <h2
-                  style={{
-                    margin: 0,
-                    fontSize: "16px",
-                    fontWeight: 700,
-                  }}
-                >
-                  {folder.name}
-                </h2>
-
-                <div style={{ display: "flex", gap: "4px" }}>
-                  <button
-                    onClick={() =>
-                      moveFolderOrder(folderIndex, "up")
-                    }
-                    disabled={folderIndex === 0}
-                    style={{
-                      padding: "4px 7px",
-                      fontSize: "10px",
-                      cursor: "pointer",
-                      border: "1px solid #E5E5EA",
-                      borderRadius: "5px",
-                      background: "#FAFAFC",
-                    }}
-                    title="上に移動"
-                  >
-                    ▲
-                  </button>
-
-                  <button
-                    onClick={() =>
-                      moveFolderOrder(folderIndex, "down")
-                    }
-                    disabled={folderIndex === folders.length - 1}
-                    style={{
-                      padding: "4px 7px",
-                      fontSize: "10px",
-                      cursor: "pointer",
-                      border: "1px solid #E5E5EA",
-                      borderRadius: "5px",
-                      background: "#FAFAFC",
-                    }}
-                    title="下に移動"
-                  >
-                    ▼
-                  </button>
-                </div>
+          {showNewDeck && (
+            <div className="panel">
+              <input className="input" placeholder={t.deckName} value={newDeckName} onChange={(e) => setNewDeckName(e.target.value)} />
+              <select className="input" value={newDeckLang} onChange={(e) => setNewDeckLang(e.target.value)}>
+                {languageOptions.map(([code, label]) => <option key={code} value={code}>{language === "ja" ? label : langName(code)}</option>)}
+              </select>
+              <div className="row">
+                <button type="button" className="primary-btn" onClick={() => void createDeck()}>{t.create}</button>
+                <button type="button" className="ghost-btn" onClick={() => setShowNewDeck(false)}>{t.cancel}</button>
               </div>
-
-              <button
-                onClick={() => deleteFolder(folder.id)}
-                style={{
-                  border: "none",
-                  background: "transparent",
-                  color: "#C62828",
-                  cursor: "pointer",
-                  fontSize: "13px",
-                }}
-              >
-                {tx("deck.delete")}
-              </button>
-            </div>
-
-            {folderDecks.length === 0 ? (
-              <p
-                style={{
-                  fontSize: "13px",
-                  color: "#8E8E93",
-                  margin: "8px 0",
-                }}
-              >
-                デッキがありません
-              </p>
-            ) : (
-              folderDecks.map((deck, index) =>
-                deck.name.toLowerCase().includes(deckQuery.trim().toLowerCase()) ? renderDeckCard(deck, index, folderDecks) : null
-              )
-            )}
-          </section>
-        );
-      })}
-
-      {decks.some((deck) => deck.folderId === null && deck.name.toLowerCase().includes(deckQuery.trim().toLowerCase())) && (
-        <section
-          style={{
-            border: "1px solid #E5E5EA",
-            borderRadius: "16px",
-            padding: "18px",
-            marginBottom: "24px",
-            background: "#FFFFFF",
-          }}
-        >
-          <h2
-            style={{
-              margin: "0 0 15px",
-              fontSize: "16px",
-              fontWeight: 700,
-            }}
-          >
-            {tx("folder.uncategorized")}
-          </h2>
-
-          {(() => {
-            const uncategorizedDecks = sortDecks(
-              decks.filter((deck) => deck.folderId === null)
-            );
-
-            return uncategorizedDecks.map((deck, index) =>
-              deck.name.toLowerCase().includes(deckQuery.trim().toLowerCase()) ? renderDeckCard(deck, index, uncategorizedDecks) : null
-            );
-          })()}
-        </section>
-      )}
-
-      <section
-        style={{
-          marginTop: "28px",
-          padding: "18px",
-          background: "#FFFFFF",
-          border: "1px solid #E5E5EA",
-          borderRadius: "16px",
-        }}
-      >
-        <h3 style={{ margin: "0 0 12px", fontSize: "15px" }}>
-          {tx("folder.new")}
-        </h3>
-
-        <div style={{ display: "flex", gap: "8px" }}>
-          <input
-            placeholder={tx("folder.example")}
-            value={newFolderName}
-            onChange={(event) => setNewFolderName(event.target.value)}
-            style={{
-              ...inputStyle,
-              flex: 1,
-              marginBottom: 0,
-            }}
-          />
-
-          <button data-observe="フォルダ作成" onClick={addFolder} style={primaryButtonStyle}>
-            {tx("folder.create")}
-          </button>
-        </div>
-      </section>
-
-      <section
-        style={{
-          marginTop: "16px",
-          padding: "22px",
-          background: "#FFFFFF",
-          border: "1px solid #E5E5EA",
-          borderRadius: "16px",
-        }}
-      >
-        <h3 style={{ margin: "0 0 18px", fontSize: "16px" }}>
-          {tx("deck.new")}
-        </h3>
-
-        <input
-          placeholder={tx("deck.exampleName")}
-          value={newDeckName}
-          onChange={(event) => setNewDeckName(event.target.value)}
-          style={inputStyle}
-        />
-
-        <div
-          style={{
-            display: "flex",
-            gap: "8px",
-            marginBottom: "20px",
-          }}
-        >
-          <select
-            value={newDeckLanguage}
-            onChange={(event) =>
-              setNewDeckLanguage(event.target.value)
-            }
-            style={{
-              ...inputStyle,
-              flex: 1,
-              marginBottom: 0,
-            }}
-          >
-            {languageOptions.map(([code, label]) => (
-              <option key={code} value={code}>
-                {label}
-              </option>
-            ))}
-          </select>
-
-          <select
-            value={newDeckFolderId || ""}
-            onChange={(event) =>
-              setNewDeckFolderId(event.target.value || null)
-            }
-            style={{
-              ...inputStyle,
-              flex: 1,
-              marginBottom: 0,
-            }}
-          >
-            <option value="">{tx("deck.noFolder")}</option>
-            {folders.map((folder) => (
-              <option key={folder.id} value={folder.id}>
-                {folder.name}
-              </option>
-            ))}
-          </select>
-        </div>
-
-        <div style={{ marginBottom: "20px" }}>
-          <p
-            style={{
-              fontSize: "13px",
-              fontWeight: 600,
-              margin: "0 0 10px",
-            }}
-          >
-            デッキの表紙画像
-          </p>
-
-          {coverPreview ? (
-            <div style={{ marginBottom: "12px" }}>
-              <img
-                src={coverPreview}
-                alt="表紙プレビュー"
-                style={{
-                  width: "130px",
-                  height: "130px",
-                  objectFit: "cover",
-                  borderRadius: "13px",
-                  border: "1px solid #E5E5EA",
-                }}
-              />
-
-              <button
-                type="button"
-                onClick={() => {
-                  setCoverFile(null);
-                  setCoverPreview("");
-                }}
-                style={{
-                  display: "block",
-                  marginTop: "8px",
-                  border: "none",
-                  background: "transparent",
-                  color: "#B46A6A",
-                  cursor: "pointer",
-                  fontSize: "13px",
-                }}
-              >
-                画像を取り消す
-              </button>
-            </div>
-          ) : (
-            <div
-              style={{
-                width: "130px",
-                height: "130px",
-                borderRadius: "13px",
-                border: "1px dashed #D5D5DA",
-                background: "#FAFAFC",
-                display: "grid",
-                placeItems: "center",
-                color: "#A0A0A5",
-                marginBottom: "12px",
-                fontSize: "30px",
-              }}
-            >
-              ＋
             </div>
           )}
 
-          <input
-            ref={imageInputRef}
-            type="file"
-            accept="image/*"
-            onChange={selectCoverImage}
-            style={{ display: "none" }}
-          />
+          <button type="button" className="json-btn" onClick={downloadAllJson}>
+            ⤓ {t.jsonDownload}
+            <small>{decks.length}{t.decksUnit}・{totalWords.toLocaleString()}{t.wordsUnit}</small>
+          </button>
 
-          <input
-            ref={cameraInputRef}
-            type="file"
-            accept="image/*"
-            capture="environment"
-            onChange={selectCoverImage}
-            style={{ display: "none" }}
-          />
-
-          <div
-            style={{
-              display: "flex",
-              gap: "8px",
-              flexWrap: "wrap",
-            }}
-          >
-            <button
-              type="button"
-              onClick={() => imageInputRef.current?.click()}
-              style={secondaryButtonStyle}
-            >
-              画像を選択
-            </button>
-
-            <button
-              type="button"
-              onClick={() => cameraInputRef.current?.click()}
-              style={secondaryButtonStyle}
-            >
-              カメラで撮影
-            </button>
+          <div className="lang-tabs">
+            {langGroups.map((g) => (
+              <button key={g.code} type="button" className={`lang-tab ${g.code === activeLang ? "active" : ""}`}
+                onClick={() => setSelectedLang(g.code)}>
+                <strong>{langName(g.code)}</strong>
+                <small>{g.decks.length}{t.decksUnit} {g.words.toLocaleString()}{t.wordsUnit}</small>
+              </button>
+            ))}
+            <span className="lang-tab add">
+              <select aria-label={t.addLanguage} value={addLangValue} onChange={(e) => setAddLangValue(e.target.value)}>
+                {languageOptions.map(([code, label]) => <option key={code} value={code}>{language === "ja" ? label : langName(code)}</option>)}
+              </select>
+              <button type="button" onClick={addLanguage}>＋ {t.addLanguage}</button>
+            </span>
           </div>
 
-          <p
-            style={{
-              fontSize: "11px",
-              color: "#8E8E93",
-              marginTop: "9px",
-            }}
-          >
-            JPG・PNGなどの画像（10MB以下）
-          </p>
-        </div>
+          <div className="heart-row">
+            <a className="heart" href="/settings#support" aria-label={t.support} title={t.support}>☕</a>
+          </div>
 
-        <button
-          data-observe="デッキ作成" onClick={addDeck}
-          disabled={uploadingCover}
-          style={{
-            ...primaryButtonStyle,
-            width: "100%",
-            opacity: uploadingCover ? 0.6 : 1,
-            cursor: uploadingCover ? "wait" : "pointer",
-          }}
-        >
-          {uploadingCover
-            ? "画像を保存しています…"
-            : tx("deck.create")}
-        </button>
-      </section>
+          <div className="heading-row">
+            <h2>{langName(activeLang)} <small className="muted">{visibleDecks.length}{t.decksUnit}</small></h2>
+            <button type="button" className="pill-btn" onClick={() => setReorderMode((v) => !v)}>
+              {reorderMode ? t.done : `⠿ ${t.reorder}`}
+            </button>
+          </div>
+          <input className="input search" placeholder={t.search} value={query} onChange={(e) => setQuery(e.target.value)} />
+
+          {visibleDecks.length === 0
+            ? <p className="muted center">{t.noDecks}</p>
+            : <div className="deck-list">{visibleDecks.map(deckCard)}</div>}
+
+          <section className="panel">
+            <h2>⛨ {t.dataManage}</h2>
+            <p className="muted small">
+              {lastBackupAt
+                ? `${t.lastBackup}: ${new Date(lastBackupAt).toLocaleDateString()} ${new Date(lastBackupAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`
+                : t.noBackupYet}
+            </p>
+            <button type="button" className="primary-btn wide" onClick={downloadFullBackup}>
+              ⤓ {t.fullBackupBtn}
+              <small> {decks.length}{t.decksUnit}・{totalWords.toLocaleString()}{t.wordsUnit}・{records.length}{t.recordsUnit}</small>
+            </button>
+            <div className="row">
+              <button type="button" className="ghost-btn" onClick={downloadAllJson}>⤓ JSON</button>
+              <button type="button" className="ghost-btn" disabled={decks.length === 0} onClick={() => void downloadAllCsv()}>⤓ {t.csvExportAll}</button>
+            </div>
+
+            <h3 className="sub-heading">{t.restoreTitle}</h3>
+            <label className="file-btn">
+              {t.chooseBackupFile}
+              <input type="file" accept=".json,application/json" hidden onChange={(e) => void handleRestoreFile(e)} />
+            </label>
+            {restorePreview && (
+              <div className="preview">
+                <p>{decks.length} → {restorePreview.decks.length}{t.decksUnit}・{totalWords.toLocaleString()} → {restorePreview.decks.reduce((n, d) => n + d.cards.length, 0).toLocaleString()}{t.wordsUnit}・{records.length} → {restorePreview.studyRecords.length}{t.recordsUnit}</p>
+                <button type="button" className="ghost-btn wide" onClick={() => { downloadFullBackup(); setRestoreBackupDone(true); }}>
+                  {t.autoBackupStep}{restoreBackupDone ? " ✓" : ""}
+                </button>
+                <label className="check">
+                  <input type="checkbox" checked={restoreConfirmed} onChange={(e) => setRestoreConfirmed(e.target.checked)} />
+                  {t.confirmCheck}
+                </label>
+                {restoreError && <p className="error">{restoreError}</p>}
+                <button type="button" className="primary-btn wide" disabled={!restoreBackupDone || !restoreConfirmed || restoreBusy}
+                  onClick={() => void executeRestore()}>
+                  {restoreBusy ? "…" : restoreError ? t.retryBtn : t.executeRestore}
+                </button>
+              </div>
+            )}
+
+            <h3 className="sub-heading">{t.jsonAddTitle}</h3>
+            <label className="field-label">{t.dupPolicy}</label>
+            <select className="input" value={dupMode} onChange={(e) => { setDupMode(e.target.value as "rename" | "skip"); setAddPreview(null); }}>
+              <option value="rename">{t.dupRename}</option>
+              <option value="skip">{t.dupSkip}</option>
+            </select>
+            <label className="file-btn">
+              {t.chooseJson}
+              <input type="file" accept=".json,application/json" hidden onChange={(e) => void handleAddFile(e)} />
+            </label>
+            {addPreview && (
+              <div className="preview">
+                <p>+{addPreview.decks.length}{t.decksUnit}・+{addPreview.sourceWords.toLocaleString()}{t.wordsUnit}</p>
+                {addPreview.renamed.map((r) => <p key={r} className="muted small">{r}</p>)}
+                {addPreview.split.map((r) => <p key={r} className="muted small">{r}</p>)}
+                {addPreview.skipped.map((r) => <p key={r} className="muted small">{t.skipped}: {r}</p>)}
+                {addPreview.emptySkipped > 0 && <p className="muted small">{t.emptySkipped}: {addPreview.emptySkipped}</p>}
+                <label className="check">
+                  <input type="checkbox" checked={addConfirmed} onChange={(e) => setAddConfirmed(e.target.checked)} />
+                  {t.confirmCheck}
+                </label>
+                <button type="button" className="primary-btn wide" disabled={!addConfirmed || addBusy || addPreview.decks.length === 0}
+                  onClick={() => void executeAdd()}>
+                  {addBusy ? "…" : t.executeAdd}
+                </button>
+              </div>
+            )}
+
+            <h3 className="sub-heading">{t.replaceTitle}</h3>
+            <button type="button" className="ghost-btn wide" onClick={downloadCurrentBackup}>{t.backup}{replaceBackupDone ? " ✓" : ""}</button>
+            <label className="file-btn">
+              {t.chooseJson}
+              <input type="file" accept=".json,application/json" hidden onChange={(e) => void handleReplaceFile(e)} />
+            </label>
+            {replacePreview && (
+              <div className="preview">
+                <p>{decks.length} → {replacePreview.decks.length}{t.decksUnit}・{replacePreview.sourceWords.toLocaleString()}{t.wordsUnit}</p>
+                {replacePreview.renamed.map((r) => <p key={r} className="muted small">{r}</p>)}
+                {replacePreview.split.map((r) => <p key={r} className="muted small">{r}</p>)}
+                {replacePreview.emptySkipped > 0 && <p className="muted small">{t.emptySkipped}: {replacePreview.emptySkipped}</p>}
+                <label className="check">
+                  <input type="checkbox" checked={replaceConfirmed} onChange={(e) => setReplaceConfirmed(e.target.checked)} />
+                  {t.confirmCheck}
+                </label>
+                <button type="button" className="primary-btn wide" disabled={!replaceBackupDone || !replaceConfirmed || replaceBusy}
+                  onClick={() => void executeReplace()}>
+                  {replaceBusy ? "…" : t.executeReplace}
+                </button>
+              </div>
+            )}
+
+            <h3 className="sub-heading">⤒ {t.csvImport}</h3>
+            <p className="muted small" style={{ fontFamily: "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace", fontSize: 12, userSelect: "all", overflowX: "auto", whiteSpace: "nowrap", paddingBottom: 2 }}>単語, 発音記号・拼音・ハングル発音, 母国語, 例文, 例文の母国語訳</p>
+            <label className="field-label">{t.destination}</label>
+            <select className="input" value={csvDest} onChange={(e) => setCsvDest(e.target.value)}>
+              <option value="__new__">{t.newDeckPerFile}</option>
+              {decks.map((d) => <option key={d.name} value={d.name}>{d.name}</option>)}
+            </select>
+            <label className="field-label">{t.deckLanguage}</label>
+            <select className="input" value={csvLang} onChange={(e) => setCsvLang(e.target.value)}>
+              {languageOptions.map(([code, label]) => <option key={code} value={code}>{language === "ja" ? label : langName(code)}</option>)}
+            </select>
+            <label className="file-btn">
+              {t.chooseCsv}{csvFiles.length > 0 ? ` (${csvFiles.length})` : ""}
+              <input type="file" accept=".csv,text/csv" multiple hidden
+                onChange={(e) => setCsvFiles(e.target.files ? [...e.target.files] : [])} />
+            </label>
+            <button type="button" className="primary-btn wide" disabled={csvFiles.length === 0 || csvBusy} onClick={() => void runCsvImport()}>
+              {csvBusy ? "…" : t.doImport}
+            </button>
+          </section>
+
+          <p className="tagline">{t.tagline}</p>
+        </>
+      )}
+
+      {view === "deck" && currentDeck && (() => {
+        const st = deckStats(currentDeck, decks, records);
+        const blocks = Math.ceil(currentDeck.cards.length / 100);
+        const nextBlock = (() => {
+          for (let b = 0; b < blocks; b++) {
+            const slice = currentDeck.cards.slice(b * 100, b * 100 + 100);
+            if (slice.some((c) => (c.reviewCount || 0) === 0)) return b;
+          }
+          return -1;
+        })();
+        return (
+          <>
+            <button type="button" className="ghost-btn" onClick={() => setView("home")}>‹ {t.back}</button>
+            <div className="heading-row">
+              <div>
+                <h1>{currentDeck.name}</h1>
+                <p className="muted">{langName(currentDeck.language)}・{st.total.toLocaleString()}{t.wordsUnit}
+                  {st.rate !== null && <>・<span className="dot" style={{ background: rateColor(st.rate) }} />{t.memorization} {st.rate}%</>}
+                </p>
+                <p className="muted small">{t.review} {st.review}・{t.newCards} {st.fresh}・{t.learned} {st.learned}
+                  {st.mistakeWait > 0 && <span className="mistake">・{t.mistakeWait} {st.mistakeWait}</span>}
+                  ・{t.remaining} {st.remaining.toLocaleString()}{t.wordsUnit}・{t.untilFinish} {t.approx}{fmtEstimate(st.estimateSec)}
+                  {st.provisional && ` (${t.provisional})`}
+                </p>
+              </div>
+            </div>
+
+            <div className="format-row" role="group">
+              {([["choice", t.choice4], ["card", t.cardFormat], ["audio", t.audioOnly]] as [Format, string][]).map(([f, label]) => (
+                <button key={f} type="button" className={`chip ${format === f ? "active" : ""}`} onClick={() => setFormat(f)}>{label}</button>
+              ))}
+            </div>
+            <div className="mode-grid">
+              {([["50", t.sec50], ["unlimited", t.unlimited], ["round", t.round], ["weak", t.weakRetry]] as [Mode, string][]).map(([m, label]) => (
+                <button key={m} type="button" className="mode-btn" onClick={() => startStudy(currentDeck, m, null)}>{label}</button>
+              ))}
+            </div>
+
+            <div className="block-grid">
+              {Array.from({ length: blocks }, (_, b) => {
+                const slice = currentDeck.cards.slice(b * 100, b * 100 + 100);
+                const studied = slice.filter((c) => (c.reviewCount || 0) > 0).length;
+                const pct = slice.length ? Math.round((studied / slice.length) * 100) : 0;
+                const cOk = slice.reduce((n, c) => n + (c.correctCount || 0), 0);
+                const cNg = slice.reduce((n, c) => n + (c.incorrectCount || 0), 0);
+                const rate = cOk + cNg > 0 ? Math.round((cOk / (cOk + cNg)) * 100) : null;
+                const doneBlock = slice.length > 0 && studied === slice.length;
+                return (
+                  <button key={b} type="button" className={`block ${doneBlock ? "done-block" : ""} ${b === nextBlock ? "next" : ""}`}
+                    onClick={() => startStudy(currentDeck, "round", b)}>
+                    {!doneBlock && pct > 0 && <span className="block-fill" style={{ width: `${pct}%` }} />}
+                    <span className="block-label">{b * 100 + 1}–{b * 100 + slice.length}</span>
+                    <span className="block-sub">{studied}/{slice.length}</span>
+                    {rate !== null && <span className="block-rate"><span className="dot" style={{ background: rateColor(rate) }} />{rate}%</span>}
+                    {b === nextBlock && <span className="block-next">{t.nextBlock}</span>}
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="panel">
+              {renameValue === null ? (
+                <div className="row">
+                  <button type="button" className="ghost-btn" onClick={() => downloadDeckCsv(currentDeck)}>⤓ CSV</button>
+                  <button type="button" className="ghost-btn" onClick={() => setRenameValue(currentDeck.name)}>{t.rename}</button>
+                  <button type="button" className="danger-btn" onClick={() => void deleteDeck(currentDeck)}>{t.deleteDeck}</button>
+                </div>
+              ) : (
+                <>
+                  <input className="input" value={renameValue} onChange={(e) => setRenameValue(e.target.value)} />
+                  <div className="row">
+                    <button type="button" className="primary-btn" onClick={() => void renameDeck(currentDeck)}>{t.create === "作成" ? "保存" : t.done}</button>
+                    <button type="button" className="ghost-btn" onClick={() => setRenameValue(null)}>{t.cancel}</button>
+                  </div>
+                </>
+              )}
+            </div>
+          </>
+        );
+      })()}
+
+      {view === "study" && currentDeck && currentCard && (
+        <div className="study" onClick={() => { if (feedback) advance(); }}>
+          <div className="study-top">
+            <button type="button" className="ghost-btn" onClick={(e) => { e.stopPropagation(); finishStudy(); }}>{t.quit}</button>
+            <span className="muted">
+              {sessionBlock !== null ? `${sessionBlock * 100 + 1}–${sessionBlock * 100 + queue.length}・` : ""}
+              {index + 1}{sessionMode === "round" || sessionBlock !== null ? `/${queue.length}` : ""}
+              ・<span className="ok-text">○{correctCount}</span> <span className="ng-text">✕{incorrectCount}</span>
+              {sessionMode === "50" && <strong className="timer"> {remainingSec}s</strong>}
+            </span>
+          </div>
+          <div className="progress"><span style={{ width: `${queue.length ? ((index) / queue.length) * 100 : 0}%` }} /></div>
+
+          <div className="study-card">
+            {format === "audio" && !revealed ? (
+              <button type="button" className="listen-btn" aria-label={t.listen}
+                onClick={(e) => { e.stopPropagation(); speak(currentCard.front, currentDeck.language); }}>🔊</button>
+            ) : (
+              <>
+                <button type="button" className="front-word"
+                  onClick={(e) => { e.stopPropagation(); speak(currentCard.front, currentDeck.language); }}>
+                  {currentCard.front}
+                </button>
+                {currentCard.pinyin && <p className="pron">{currentCard.pinyin}</p>}
+              </>
+            )}
+            {revealed && (
+              <div className={`answer-box ${feedback ? (feedback.correct ? "ok" : "ng") : ""}`}>
+                <strong>{feedback ? (feedback.correct ? `○ ${t.correct}` : `✕ ${t.incorrect}`) : ""}</strong>
+                <p className="meaning">{currentCard.japanese}</p>
+                {currentCard.example && <p className="example">{currentCard.example}</p>}
+                {currentCard.exampleJapanese && <p className="muted small">{currentCard.exampleJapanese}</p>}
+              </div>
+            )}
+          </div>
+
+          {format === "card" ? (
+            revealed && !feedback ? (
+              <div className="judge-row">
+                <button type="button" className="judge ng" onClick={(e) => { e.stopPropagation(); answer(false, ""); }}>✕ {t.didntKnow}</button>
+                <button type="button" className="judge ok" onClick={(e) => { e.stopPropagation(); answer(true, ""); }}>○ {t.knew}</button>
+              </div>
+            ) : !feedback ? (
+              <button type="button" className="primary-btn wide big"
+                onClick={(e) => { e.stopPropagation(); setRevealed(true); }}>{t.tapReveal}</button>
+            ) : null
+          ) : (
+            <div className="choice-grid">
+              {choices.map((choice) => {
+                const isAnswer = choice === currentCard.japanese;
+                const isSelected = feedback?.selected === choice;
+                const cls = feedback ? (isAnswer ? "choice correct" : isSelected ? "choice wrong" : "choice dim") : "choice";
+                return (
+                  <button key={choice} type="button" className={cls}
+                    onClick={(e) => { e.stopPropagation(); if (feedback) advance(); else answer(isAnswer, choice); }}>
+                    {choice}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
+      {view === "result" && result && (
+        <div className="result">
+          <h1>{t.result} 🎉</h1>
+          <div className="result-grid">
+            <div><small>{t.correct}</small><strong>{result.correct}/{result.answered}</strong></div>
+            <div><small>{t.accuracy}</small><strong>{result.answered ? Math.round((result.correct / result.answered) * 100) : 0}%</strong></div>
+            <div><small>{t.studyTime}</small><strong>{fmtDuration(result.durationSec)}</strong></div>
+            <div><small>{t.xpGained}</small><strong>+{result.xp} XP</strong></div>
+            <div><small>{t.level}</small><strong>Lv.{levelOf(totalXp)}</strong></div>
+          </div>
+          <div className="row center">
+            {currentDeck && <button type="button" className="primary-btn" onClick={() => startStudy(currentDeck, sessionMode, sessionBlock)}>{t.again}</button>}
+            <button type="button" className="ghost-btn" onClick={() => setView(currentDeck ? "deck" : "home")}>{t.back}</button>
+            <button type="button" className="ghost-btn" onClick={() => setView("home")}>{t.home}</button>
+          </div>
+        </div>
+      )}
+
+      <style jsx>{styles}</style>
     </main>
   );
 }
+
+const styles = `
+.vocab-page { min-height: 100vh; background: #FAF6F0; color: #2E2A33; padding: 20px 16px 64px; max-width: 820px; margin: 0 auto; font-size: 16px; }
+.vocab-page h1 { font-size: 26px; margin: 0; }
+.vocab-page h2 { font-size: 19px; margin: 0 0 10px; }
+.muted { color: #8A8296; } .small { font-size: 13px; } .center { text-align: center; }
+.error { color: #B44848; } .notice { background: #F3E8EC; border-radius: 12px; padding: 10px 14px; }
+.home-top-row { display: flex; justify-content: flex-end; margin-bottom: 10px; }
+.gear-btn { display: inline-flex; width: 44px; height: 44px; align-items: center; justify-content: center; border-radius: 999px; background: #fff; border: 1px solid #EDE4E8; color: #6E5A6E; font-size: 22px; line-height: 1; text-decoration: none; }
+.record-card { display: flex; align-items: center; gap: 14px; background: #fff; border: 1px solid #EDE4E8; border-radius: 18px; padding: 16px 18px; text-decoration: none; color: inherit; margin-bottom: 22px; }
+.record-card strong { display: block; font-size: 18px; }
+.record-card small { color: #8A8296; }
+.record-icon { font-size: 22px; color: #9B6B7A; }
+.chev { margin-left: auto; color: #B8B2C4; font-size: 22px; }
+.heading-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 14px 0 10px; }
+.heading-row p { margin: 2px 0 0; }
+.pill-btn { border: 1px solid #D9C6CE; background: #fff; color: #7A4A5E; border-radius: 999px; padding: 9px 16px; font-weight: 600; cursor: pointer; white-space: nowrap; }
+.primary-btn { border: none; background: #9B6B7A; color: #fff; border-radius: 999px; padding: 12px 22px; font-weight: 700; cursor: pointer; font-size: 15px; }
+.primary-btn:disabled { opacity: .45; cursor: default; }
+.primary-btn.wide { width: 100%; margin-top: 10px; }
+.primary-btn.big { padding: 18px; font-size: 17px; }
+.ghost-btn { border: 1px solid #E3D8DE; background: #fff; color: #5C5468; border-radius: 999px; padding: 10px 18px; font-weight: 600; cursor: pointer; }
+.ghost-btn.wide { width: 100%; margin-bottom: 10px; }
+.danger-btn { border: 1px solid #E8B4B4; background: #fff; color: #B44848; border-radius: 999px; padding: 10px 18px; font-weight: 600; cursor: pointer; }
+.row { display: flex; gap: 10px; flex-wrap: wrap; } .row.center { justify-content: center; }
+.input { width: 100%; box-sizing: border-box; padding: 12px 14px; border: 1px solid #E3D8DE; border-radius: 12px; background: #fff; font-size: 15px; margin-bottom: 10px; color: inherit; }
+.input.search { margin-bottom: 14px; }
+.sub-heading { font-size: 15px; margin: 22px 0 8px; }
+.panel { background: #fff; border: 1px solid #EDE4E8; border-radius: 18px; padding: 18px; margin: 22px 0; }
+.field-label { display: block; font-size: 13px; color: #8A8296; margin-bottom: 6px; }
+.file-btn { display: block; text-align: center; border: 1px dashed #C9A8B5; border-radius: 12px; padding: 13px; cursor: pointer; color: #7A4A5E; font-weight: 600; margin-bottom: 4px; }
+.json-btn { width: 100%; border: none; background: #9B6B7A; color: #fff; border-radius: 16px; padding: 16px; font-size: 17px; font-weight: 700; cursor: pointer; display: flex; flex-direction: column; gap: 2px; align-items: center; margin-bottom: 18px; }
+.json-btn small { font-weight: 400; opacity: .85; font-size: 13px; }
+.lang-tabs { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; }
+.lang-tab { border: 1px solid #EDE4E8; background: #fff; border-radius: 14px; padding: 12px; cursor: pointer; text-align: center; color: inherit; display: flex; flex-direction: column; gap: 2px; }
+.lang-tab strong { font-size: 16px; } .lang-tab small { color: #8A8296; }
+.lang-tab.active { background: #9B6B7A; color: #fff; border-color: #9B6B7A; }
+.lang-tab.active small { color: #F3E0E7; }
+.lang-tab.add { border-style: dashed; align-items: stretch; }
+.lang-tab.add select { border: none; background: transparent; font-size: 14px; color: inherit; }
+.lang-tab.add button { border: none; background: transparent; color: #7A4A5E; font-weight: 600; cursor: pointer; padding: 4px; }
+.heart-row { text-align: center; padding: 10px 0 2px; }
+.heart { font-size: 22px; text-decoration: none; display: inline-flex; width: 44px; height: 44px; align-items: center; justify-content: center; }
+.deck-list { display: grid; gap: 12px; }
+.deck-card { display: flex; gap: 8px; align-items: stretch; }
+.deck-card-main { flex: 1; display: flex; gap: 14px; text-align: left; background: #fff; border: 1px solid #EDE4E8; border-radius: 18px; padding: 16px 18px; cursor: pointer; color: inherit; min-width: 0; }
+.deck-cover { width: 56px; height: 72px; object-fit: cover; border-radius: 8px; flex-shrink: 0; }
+.deck-card-body { display: flex; flex-direction: column; gap: 7px; flex: 1; min-width: 0; }
+.deck-card-top { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; }
+.deck-name { font-size: 19px; }
+.deck-count { font-size: 26px; font-weight: 700; white-space: nowrap; }
+.deck-count small { font-size: 13px; color: #8A8296; margin-left: 2px; }
+.badges { display: flex; gap: 6px; flex-wrap: wrap; }
+.badge { font-size: 12px; border-radius: 999px; padding: 3px 10px; display: inline-flex; align-items: center; gap: 5px; }
+.badge.lang { background: #F6E3EA; color: #7A4A5E; }
+.badge.today { background: #DCE8F2; color: #3E6488; }
+.badge.plain { background: #F1EDF4; color: #6E6480; }
+.badge.small { margin-left: 6px; }
+.dot { width: 9px; height: 9px; border-radius: 50%; display: inline-block; }
+.deck-stats { color: #5C5468; font-size: 14px; }
+.mistake { color: #C2436B; font-weight: 700; }
+.deck-eta { color: #8A8296; font-size: 13px; display: flex; align-items: center; }
+.reorder-btns { display: flex; flex-direction: column; gap: 6px; }
+.reorder-btns button { flex: 1; width: 44px; border: 1px solid #E3D8DE; background: #fff; border-radius: 12px; cursor: pointer; font-size: 16px; }
+.format-row { display: flex; gap: 8px; flex-wrap: wrap; margin: 16px 0 10px; }
+.chip { border: 1px solid #D9C6CE; background: #fff; border-radius: 999px; padding: 10px 18px; font-weight: 600; cursor: pointer; color: #5C5468; }
+.chip.active { background: #9B6B7A; color: #fff; border-color: #9B6B7A; }
+.mode-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px; margin-bottom: 22px; }
+.mode-btn { border: none; background: #7A4A5E; color: #fff; border-radius: 16px; padding: 18px 10px; font-size: 16px; font-weight: 700; cursor: pointer; }
+.block-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 10px; }
+.block { position: relative; overflow: hidden; border: 1px solid #D8E2EC; background: #fff; border-radius: 14px; padding: 14px 8px; cursor: pointer; display: flex; flex-direction: column; align-items: center; gap: 2px; color: #33506E; }
+.block-fill { position: absolute; left: 0; top: 0; bottom: 0; background: #DCE8F2; }
+.block.done-block { background: #7E9BB8; color: #fff; border-color: #7E9BB8; }
+.block.next { border: 2px solid #5B84AD; }
+.block-label, .block-sub, .block-rate, .block-next { position: relative; }
+.block-label { font-weight: 700; }
+.block-sub { font-size: 12px; opacity: .8; }
+.block-rate { font-size: 12px; display: inline-flex; gap: 4px; align-items: center; }
+.block-next { font-size: 11px; font-weight: 700; color: #5B84AD; }
+.preview { margin-top: 12px; }
+.check { display: flex; gap: 8px; align-items: center; margin: 10px 0; }
+.tagline { text-align: center; color: #B09BA6; font-size: 13px; margin-top: 36px; }
+.study { max-width: 640px; margin: 0 auto; }
+.study-top { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+.ok-text { color: #2E7D4F; font-weight: 700; } .ng-text { color: #C2436B; font-weight: 700; }
+.timer { color: #C2436B; }
+.progress { height: 8px; background: #EFE7EC; border-radius: 999px; overflow: hidden; margin: 14px 0 22px; }
+.progress span { display: block; height: 100%; background: #9B6B7A; transition: width .3s; }
+.study-card { background: #fff; border: 1px solid #EDE4E8; border-radius: 22px; padding: 36px 22px; text-align: center; margin-bottom: 20px; min-height: 190px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; }
+.front-word { border: none; background: none; font-size: clamp(34px, 8vw, 52px); font-weight: 700; color: #2E2A33; cursor: pointer; line-height: 1.25; word-break: break-word; }
+.pron { color: #8A8296; font-size: 18px; margin: 0; }
+.listen-btn { border: none; background: #F6E3EA; width: 110px; height: 110px; border-radius: 50%; font-size: 48px; cursor: pointer; }
+.answer-box { width: 100%; border-radius: 16px; padding: 14px; margin-top: 10px; }
+.answer-box.ok { background: #E4F2E8; } .answer-box.ng { background: #FBE7EE; }
+.answer-box .meaning { font-size: 22px; font-weight: 700; margin: 4px 0; }
+.answer-box .example { font-size: 16px; margin: 6px 0 2px; }
+.choice-grid { display: grid; gap: 10px; }
+.choice { border: 1px solid #E3D8DE; background: #fff; border-radius: 16px; padding: 18px; font-size: 17px; cursor: pointer; color: inherit; text-align: center; }
+.choice.correct { background: #CDEBD6; border-color: #2E7D4F; font-weight: 700; }
+.choice.wrong { background: #F8D3DE; border-color: #C2436B; font-weight: 700; }
+.choice.dim { opacity: .45; }
+.judge-row { display: flex; gap: 12px; justify-content: center; }
+.judge { flex: 1; max-width: 280px; border: none; border-radius: 18px; padding: 22px 10px; font-size: 18px; font-weight: 700; cursor: pointer; }
+.judge.ok { background: #CDEBD6; color: #1E5C38; }
+.judge.ng { background: #F8D3DE; color: #8E2447; }
+.result { text-align: center; padding-top: 30px; }
+.result-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 12px; margin: 26px 0; }
+.result-grid div { background: #fff; border: 1px solid #EDE4E8; border-radius: 16px; padding: 18px 8px; display: flex; flex-direction: column; gap: 4px; }
+.result-grid small { color: #8A8296; } .result-grid strong { font-size: 24px; }
+@media (max-width: 520px) { .deck-count { font-size: 21px; } .vocab-page { padding: 14px 12px 56px; } }
+`;
