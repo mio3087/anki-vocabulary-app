@@ -850,51 +850,15 @@ export default function AnkiSidebar() {
               : "-translate-x-full pointer-events-none"
           }`}
       >
-        <div
-          className="flex items-center justify-between border-b
-            border-stone-200/80 px-5 py-5"
-        >
-          <Link
-            href="/"
-            onClick={() => setOpen(false)}
-            className="flex min-w-0 items-center gap-3"
-          >
-            <span
-              className="relative flex h-10 w-10 shrink-0 items-center
-                justify-center rounded-xl text-lg
-                font-semibold text-white"
-              style={{ background: "var(--anki-theme-color)" }}
-            >
-              A
-            </span>
-
-            <span className="min-w-0">
-              <span
-                className="block text-lg font-semibold
-                  tracking-tight text-stone-900"
-              >
-                Anki
-              </span>
-              <span
-                className="block text-[9px] font-medium
-                  tracking-[0.12em] text-stone-500"
-              >
-                LANGUAGE LEARNING WORKSPACE
-              </span>
-            </span>
+        <div className="flex items-center justify-between px-5 pb-2 pt-6">
+          <Link href="/" onClick={() => setOpen(false)} className="flex min-w-0 items-center gap-2.5" style={{ textDecoration: "none" }}>
+            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-base font-semibold text-white" style={{ background: "var(--anki-theme-color)" }}>A</span>
+            <span className="text-xl font-semibold tracking-tight text-stone-900" style={{ background: "transparent", border: "none", padding: 0 }}>Anki</span>
           </Link>
-
-          <button
-            type="button"
-            onClick={() => setOpen(false)}
-            aria-label={t("nav.close")}
-            style={squareButtonStyle}
-            className="ml-2 rounded-2xl border
-              border-stone-200/80 text-stone-500
-              transition hover:bg-stone-200/70 hover:text-stone-900
-              active:scale-95"
-          >
-            <X size={21} strokeWidth={1.7} />
+          <button type="button" onClick={() => setOpen(false)} aria-label={t("nav.close")}
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-stone-400 transition hover:bg-stone-200/70 hover:text-stone-800 active:scale-95"
+            style={{ background: "transparent", border: "none", cursor: "pointer" }}>
+            <X size={20} strokeWidth={1.7} />
           </button>
         </div>
 
@@ -905,58 +869,29 @@ export default function AnkiSidebar() {
           <div className="space-y-1">{mainItems.map(renderNavItem)}</div>
         </nav>
 
-        <div className="border-t border-stone-200/80 p-4">
-          <div className="mb-3">
-            <LanguagePicker />
+        <div className="mx-4 border-t border-stone-200/80 px-1 pb-5 pt-4">
+          <div className="mb-3 flex">
+            <LanguagePicker compact />
           </div>
-
           {authUser ? (
-            <button
-              type="button"
-              onClick={() => void handleLogout()}
-              className="flex w-full items-center gap-3 rounded-xl
-                bg-[#292D27] p-3.5 text-left text-white
-                transition hover:bg-[#3A4037]"
-            >
-              <LogOut size={20} strokeWidth={1.7} />
-              <span className="min-w-0 flex-1">
-                <span className="block text-sm font-medium">
-                  {t("nav.logout")}
-                </span>
-                {authUser.email && (
-                  <span className="mt-0.5 block truncate text-xs text-stone-300">
-                    {authUser.email}
-                  </span>
-                )}
-              </span>
-            </button>
+            <div className="flex items-center gap-2">
+              <span className="min-w-0 flex-1 truncate text-xs text-stone-400">{authUser.email ?? ""}</span>
+              <button type="button" onClick={() => void handleLogout()}
+                className="flex shrink-0 items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium text-stone-600 transition hover:bg-stone-200/70 hover:text-stone-900 active:scale-95"
+                style={{ background: "transparent", border: "1px solid rgba(120,113,108,0.35)", cursor: "pointer" }}>
+                <LogOut size={14} strokeWidth={1.7} />
+                {t("nav.logout")}
+              </button>
+            </div>
           ) : (
-            <Link
-              href="/login"
-              onClick={() => setOpen(false)}
-              className="flex items-center gap-3 rounded-xl
-                bg-[#292D27] p-3.5 text-white
-                transition hover:bg-[#3A4037]"
-            >
-              <UserRound size={20} strokeWidth={1.7} />
-              <span className="min-w-0 flex-1">
-                <span className="block text-sm font-medium">
-                  {t("nav.login")}
-                </span>
-                <span className="mt-0.5 block text-xs text-stone-300">
-                  {t("nav.loginDescription")}
-                </span>
-              </span>
-              <ArrowUpRight size={18} />
+            <Link href="/login" onClick={() => setOpen(false)}
+              className="flex items-center gap-2 rounded-full px-3 py-2 text-sm font-medium text-stone-700 transition hover:bg-stone-200/70"
+              style={{ textDecoration: "none", border: "1px solid rgba(120,113,108,0.35)" }}>
+              <UserRound size={16} strokeWidth={1.7} />
+              <span className="flex-1">{t("nav.login")}</span>
+              <ArrowUpRight size={15} className="text-stone-400" />
             </Link>
           )}
-
-          <p
-            className="mt-4 text-center text-[10px]
-              tracking-wide text-stone-400"
-          >
-            {t("sidebar.tagline")}
-          </p>
         </div>
       </aside>
     </>
