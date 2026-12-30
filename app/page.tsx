@@ -1,7 +1,7 @@
 "use client";
 
 // Muse単語アプリ（個人用「単語暗記」）と同じ見た目・機能に書き換えた単語学習ホーム。
-// Firestoreの既存データ形式（decks / folders / studyRecords）はそのまま使う。
+// Firestoreデータは users/{uid}/decks・folders・studyRecords にユーザーごとに分離する。
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { onAuthStateChanged, type User } from "firebase/auth";
@@ -97,11 +97,11 @@ export default function Page() {
     (async () => {
       setLoading(true); setLoadError("");
       try {
-        const folderSnap = await getDocs(collection(db, "folders"));
+        const folderSnap = await getDocs(collection(db, "users", authUser.uid, "folders"));
         const loadedFolders: Folder[] = folderSnap.docs.map((item, i) => ({
           id: item.id, name: item.data().name || item.id, order: item.data().order ?? i,
         }));
-        const deckSnap = await getDocs(collection(db, "decks"));
+        const deckSnap = await getDocs(collection(db, "users", authUser.uid, "decks"));
         const loadedDecks: Deck[] = deckSnap.docs.map((item, i) => {
           const data = item.data();
           return {
@@ -129,7 +129,7 @@ export default function Page() {
           };
         });
         loadedDecks.sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
-        const recordSnap = await getDocs(collection(db, "studyRecords"));
+        const recordSnap = await getDocs(collection(db, "users", authUser.uid, "studyRecords"));
         const loadedRecords: StudyRecord[] = recordSnap.docs.map((item) => {
           const data = item.data();
           return {
@@ -159,7 +159,9 @@ export default function Page() {
   }, [authReady, authUser]);
 
   const persistDeck = async (deck: Deck) => {
-    await setDoc(doc(db, "decks", deck.name), stripUndefined(deck) as Deck);
+    const uid = auth.currentUser?.uid;
+    if (!uid) throw new Error(t.loginNeeded);
+    await setDoc(doc(db, "users", uid, "decks", deck.name), stripUndefined(deck) as Deck);
   };
   const queueDeckSave = (deck: Deck) => {
     deckDirtyRef.current = deck;
@@ -282,8 +284,11 @@ export default function Page() {
         analyticsScope: sessionMode === "weak" ? "mistakes" : "all",
       };
       setRecords((prev) => [record, ...prev]);
-      void setDoc(doc(db, "studyRecords", record.id), stripUndefined(record) as StudyRecord)
-        .catch((e) => console.error("学習記録保存エラー:", e));
+      const uid = auth.currentUser?.uid;
+      if (uid) {
+        void setDoc(doc(db, "users", uid, "studyRecords", record.id), stripUndefined(record) as StudyRecord)
+          .catch((e) => console.error("学習記録保存エラー:", e));
+      }
     }
     if (deckDirtyRef.current) queueDeckSave(deckDirtyRef.current);
   };
@@ -378,7 +383,9 @@ export default function Page() {
     if (folders.some((f) => f.name === name)) { setMessage(`「${name}」`); return; }
     const folder: Folder = { id: createId(), name, order: folders.length };
     try {
-      await setDoc(doc(db, "folders", folder.id), stripUndefined(folder) as Folder);
+      const uid = auth.currentUser?.uid;
+      if (!uid) throw new Error(t.loginNeeded);
+      await setDoc(doc(db, "users", uid, "folders", folder.id), stripUndefined(folder) as Folder);
       setFolders((prev) => [...prev, folder]);
       setNewFolderName("");
       setShowNewFolder(false);
@@ -469,7 +476,9 @@ export default function Page() {
     const renamed: Deck = { ...deck, name };
     try {
       await persistDeck(renamed);
-      await deleteDoc(doc(db, "decks", deck.name));
+      const uid = auth.currentUser?.uid;
+      if (!uid) throw new Error(t.loginNeeded);
+      await deleteDoc(doc(db, "users", uid, "decks", deck.name));
       setDecks((prev) => prev.map((d) => (d.name === deck.name ? renamed : d)));
       setCurrentDeckName(name);
       setRenameValue(null);
@@ -480,7 +489,9 @@ export default function Page() {
     if (!confirm(`「${deck.name}」${t.deleteDeck}?`)) return;
     saveFullBackup(decks, folders, records);
     try {
-      await deleteDoc(doc(db, "decks", deck.name));
+      const uid = auth.currentUser?.uid;
+      if (!uid) throw new Error(t.loginNeeded);
+      await deleteDoc(doc(db, "users", uid, "decks", deck.name));
       setDecks((prev) => prev.filter((d) => d.name !== deck.name));
       setView("home");
     } catch (e) { setMessage(e instanceof Error ? e.message : String(e)); }
