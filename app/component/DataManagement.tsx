@@ -7,7 +7,7 @@ import { useEffect, useState, type ChangeEvent, type Dispatch, type SetStateActi
 import { deleteDoc, doc, writeBatch } from "firebase/firestore";
 import { db } from "@/lib/firebase";
 import {
-  createId, downloadAllDecksJson, downloadDeckCsv, languageLabelJa, languageOptions,
+  createId, downloadAllDecksJson, downloadDeckCsv, downloadDeckJson, languageLabelJa, languageOptions,
   parseCsv, saveFullBackup, stripUndefined,
   type BackupData, type Card, type Deck, type Folder, type ImportDeck,
   type ImportWord, type Labels, type LearningStatus, type ReplacePlan, type StudyRecord,
@@ -52,6 +52,11 @@ export default function DataManagement({ decks, folders, records, setDecks, setF
   const [restoreBusy, setRestoreBusy] = useState(false);
   const [restoreError, setRestoreError] = useState("");
   const [lastBackupAt, setLastBackupAt] = useState<string | null>(null);
+  // デッキ交換（1デッキ単位）
+  const [exportDeckName, setExportDeckName] = useState("");
+  const [sharePreview, setSharePreview] = useState<ReplacePlan | null>(null);
+  const [shareConfirmed, setShareConfirmed] = useState(false);
+  const [shareBusy, setShareBusy] = useState(false);
 
   useEffect(() => {
     try { setLastBackupAt(localStorage.getItem("anki-last-backup-at")); } catch {}
@@ -226,10 +231,12 @@ export default function DataManagement({ decks, folders, records, setDecks, setF
 
   // ---- JSON検証（Muse形式 decks[].words[] / 旧形式 decks[].cards[] 両対応） ----
   const parseImportDecks = (parsed: unknown): { importDecks: ImportDeck[]; emptySkipped: number } => {
-    if (!parsed || typeof parsed !== "object" || !Array.isArray((parsed as { decks?: unknown }).decks)) {
-      throw new Error(t.errBadFormat);
-    }
-    const rawDecks = (parsed as { decks: unknown[] }).decks;
+    if (!parsed || typeof parsed !== "object") throw new Error(t.errBadFormat);
+    const single = (parsed as { deck?: unknown }).deck;
+    const rawDecks = Array.isArray((parsed as { decks?: unknown }).decks)
+      ? (parsed as { decks: unknown[] }).decks
+      : single && typeof single === "object" ? [single] : null;
+    if (!rawDecks) throw new Error(t.errBadFormat);
     const importDecks: ImportDeck[] = [];
     let emptySkipped = 0;
     for (const raw of rawDecks) {
@@ -333,6 +340,48 @@ export default function DataManagement({ decks, folders, records, setDecks, setF
     } catch (error) {
       setMessage(`✕ ${t.partialError} (${error instanceof Error ? error.message : String(error)})`);
     } finally { setAddBusy(false); }
+  };
+
+  // ---- デッキ交換（もらったデッキファイルを取り込む） ----
+  const handleShareFile = async (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+    try {
+      const { importDecks, emptySkipped } = parseImportDecks(await readJsonFile(file));
+      // 交換用に学習記録は持ち込まず、きれいな状態で取り込む
+      const clean = importDecks.map((d) => ({
+        ...d,
+        folderId: null,
+        words: d.words.map((w) => ({
+          word: w.word ?? w.front, pronunciation: w.pronunciation ?? w.pinyin,
+          meaning: w.meaning ?? w.japanese, example: w.example,
+          exampleMeaning: w.exampleMeaning ?? w.exampleJapanese,
+        })),
+      }));
+      setSharePreview(buildImportPlan(clean, "rename", emptySkipped));
+      setShareConfirmed(false);
+      setMessage("");
+    } catch (error) {
+      setSharePreview(null);
+      setMessage(`JSON ✕ ${error instanceof Error ? error.message : String(error)}`);
+    }
+  };
+  const executeShareImport = async () => {
+    if (!sharePreview || !shareConfirmed || shareBusy) return;
+    setShareBusy(true);
+    try {
+      for (let i = 0; i < sharePreview.decks.length; i++) {
+        setMessage(`${i + 1}/${sharePreview.decks.length}: ${sharePreview.decks[i].name}`);
+        await persistDeck(sharePreview.decks[i]);
+      }
+      setDecks((prev) => [...prev, ...sharePreview.decks]);
+      setSharePreview(null);
+      setShareConfirmed(false);
+      setMessage(`✓ +${sharePreview.decks.length}${t.decksUnit}・${sharePreview.sourceWords.toLocaleString()}${t.wordsUnit}`);
+    } catch (error) {
+      setMessage(`✕ ${t.partialError} (${error instanceof Error ? error.message : String(error)})`);
+    } finally { setShareBusy(false); }
   };
 
   // ---- バックアップから復元 ----
@@ -464,6 +513,37 @@ export default function DataManagement({ decks, folders, records, setDecks, setF
               <button type="button" className="ghost-btn" onClick={downloadAllJson}>⤓ JSON</button>
               <button type="button" className="ghost-btn" disabled={decks.length === 0} onClick={() => void downloadAllCsv()}>⤓ {t.csvExportAll}</button>
             </div>
+
+            <h3 className="sub-heading">⇄ {t.deckExchange}</h3>
+            <select className="input" aria-label={t.chooseDeck} value={exportDeckName || decks[0]?.name || ""}
+              onChange={(e) => setExportDeckName(e.target.value)}>
+              {decks.map((d) => <option key={d.name} value={d.name}>{d.name}（{langName(d.language)}・{d.cards.length.toLocaleString()}{t.wordsUnit}）</option>)}
+            </select>
+            <button type="button" className="ghost-btn wide" disabled={decks.length === 0}
+              onClick={() => { const d = decks.find((x) => x.name === (exportDeckName || decks[0]?.name)); if (d) downloadDeckJson(d); }}>
+              ⤓ {t.deckExport} (JSON)
+            </button>
+            <label className="file-btn">
+              ⤒ {t.deckImport} (JSON)
+              <input type="file" accept=".json,application/json" hidden onChange={(e) => void handleShareFile(e)} />
+            </label>
+            {sharePreview && (
+              <div className="preview">
+                {sharePreview.decks.map((d) => (
+                  <p key={d.name}>{d.name}（{langName(d.language)}）・{d.cards.length.toLocaleString()}{t.wordsUnit}</p>
+                ))}
+                {sharePreview.renamed.map((r) => <p key={r} className="muted small">{r}</p>)}
+                {sharePreview.split.map((r) => <p key={r} className="muted small">{r}</p>)}
+                <label className="check">
+                  <input type="checkbox" checked={shareConfirmed} onChange={(e) => setShareConfirmed(e.target.checked)} />
+                  {t.confirmCheck}
+                </label>
+                <button type="button" className="primary-btn wide" disabled={!shareConfirmed || shareBusy || sharePreview.decks.length === 0}
+                  onClick={() => void executeShareImport()}>
+                  {shareBusy ? "…" : t.deckImport}
+                </button>
+              </div>
+            )}
 
             <h3 className="sub-heading">{t.restoreTitle}</h3>
             <label className="file-btn">

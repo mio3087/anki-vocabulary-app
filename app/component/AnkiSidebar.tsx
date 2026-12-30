@@ -4,6 +4,8 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useLanguage } from "@/app/component/AppLanguage";
+import { onAuthStateChanged, signOut, type User } from "firebase/auth";
+import { auth } from "@/lib/firebase";
 
 import {
   X,
@@ -14,6 +16,7 @@ import {
   Settings2,
   UserRound,
   ArrowUpRight,
+  LogOut,
 } from "lucide-react";
 
 const squareButtonStyle = {
@@ -54,6 +57,7 @@ const translations = {
     "nav.close": "メニューを閉じる",
     "nav.login": "ログイン",
     "nav.loginDescription": "アカウントにアクセス",
+    "nav.logout": "ログアウト",
     "sidebar.mainMenu": "メインメニュー",
     "sidebar.navigation": "ナビゲーション",
     "sidebar.tagline": "Your language learning journey",
@@ -82,6 +86,7 @@ const translations = {
     "nav.close": "Menü schließen",
     "nav.login": "Anmelden",
     "nav.loginDescription": "Auf dein Konto zugreifen",
+    "nav.logout": "Abmelden",
     "sidebar.mainMenu": "Hauptmenü",
     "sidebar.navigation": "Navigation",
     "sidebar.tagline": "Your language learning journey",
@@ -110,6 +115,7 @@ const translations = {
     "nav.close": "Close menu",
     "nav.login": "Log in",
     "nav.loginDescription": "Access your account",
+    "nav.logout": "Log out",
     "sidebar.mainMenu": "Main menu",
     "sidebar.navigation": "Navigation",
     "sidebar.tagline": "Your language learning journey",
@@ -138,6 +144,7 @@ const translations = {
     "nav.close": "关闭菜单",
     "nav.login": "登录",
     "nav.loginDescription": "访问你的账户",
+    "nav.logout": "退出登录",
     "sidebar.mainMenu": "主菜单",
     "sidebar.navigation": "导航",
     "sidebar.tagline": "Your language learning journey",
@@ -166,6 +173,7 @@ const translations = {
     "nav.close": "關閉選單",
     "nav.login": "登入",
     "nav.loginDescription": "存取你的帳戶",
+    "nav.logout": "登出",
     "sidebar.mainMenu": "主選單",
     "sidebar.navigation": "導覽",
     "sidebar.tagline": "Your language learning journey",
@@ -194,6 +202,7 @@ const translations = {
     "nav.close": "Cerrar menú",
     "nav.login": "Iniciar sesión",
     "nav.loginDescription": "Accede a tu cuenta",
+    "nav.logout": "Cerrar sesión",
     "sidebar.mainMenu": "Menú principal",
     "sidebar.navigation": "Navegación",
     "sidebar.tagline": "Your language learning journey",
@@ -222,6 +231,7 @@ const translations = {
     "nav.close": "Chiudi menu",
     "nav.login": "Accedi",
     "nav.loginDescription": "Accedi al tuo account",
+    "nav.logout": "Esci",
     "sidebar.mainMenu": "Menu principale",
     "sidebar.navigation": "Navigazione",
     "sidebar.tagline": "Your language learning journey",
@@ -250,6 +260,7 @@ const translations = {
     "nav.close": "메뉴 닫기",
     "nav.login": "로그인",
     "nav.loginDescription": "계정에 액세스",
+    "nav.logout": "로그아웃",
     "sidebar.mainMenu": "메인 메뉴",
     "sidebar.navigation": "내비게이션",
     "sidebar.tagline": "Your language learning journey",
@@ -278,6 +289,7 @@ const translations = {
     "nav.close": "Fermer le menu",
     "nav.login": "Se connecter",
     "nav.loginDescription": "Accéder à votre compte",
+    "nav.logout": "Se déconnecter",
     "sidebar.mainMenu": "Menu principal",
     "sidebar.navigation": "Navigation",
     "sidebar.tagline": "Your language learning journey",
@@ -306,6 +318,7 @@ const translations = {
     "nav.close": "Fechar menu",
     "nav.login": "Entrar",
     "nav.loginDescription": "Aceder à sua conta",
+    "nav.logout": "Sair",
     "sidebar.mainMenu": "Menu principal",
     "sidebar.navigation": "Navegação",
     "sidebar.tagline": "Your language learning journey",
@@ -334,6 +347,7 @@ const translations = {
     "nav.close": "Tutup menu",
     "nav.login": "Masuk",
     "nav.loginDescription": "Akses akun Anda",
+    "nav.logout": "Keluar",
     "sidebar.mainMenu": "Menu utama",
     "sidebar.navigation": "Navigasi",
     "sidebar.tagline": "Your language learning journey",
@@ -362,6 +376,7 @@ const translations = {
     "nav.close": "Mechie menu",
     "nav.login": "Banye",
     "nav.loginDescription": "Nweta akaụntụ gị",
+    "nav.logout": "Pụọ",
     "sidebar.mainMenu": "Menu isi",
     "sidebar.navigation": "Njem",
     "sidebar.tagline": "Your language learning journey",
@@ -390,6 +405,7 @@ const translations = {
     "nav.close": "Stäng menyn",
     "nav.login": "Logga in",
     "nav.loginDescription": "Gå till ditt konto",
+    "nav.logout": "Logga ut",
     "sidebar.mainMenu": "Huvudmeny",
     "sidebar.navigation": "Navigering",
     "sidebar.tagline": "Din språkinlärningsresa"
@@ -418,6 +434,7 @@ const translations = {
     "nav.close": "Lukk menyen",
     "nav.login": "Logg inn",
     "nav.loginDescription": "Gå til kontoen din",
+    "nav.logout": "Logg ut",
     "sidebar.mainMenu": "Hovedmeny",
     "sidebar.navigation": "Navigasjon",
     "sidebar.tagline": "Din språklæringsreise"
@@ -446,6 +463,7 @@ const translations = {
     "nav.close": "Luk menuen",
     "nav.login": "Log ind",
     "nav.loginDescription": "Gå til din konto",
+    "nav.logout": "Log ud",
     "sidebar.mainMenu": "Hovedmenu",
     "sidebar.navigation": "Navigation",
     "sidebar.tagline": "Din sproglæringsrejse"
@@ -474,6 +492,7 @@ const translations = {
     "nav.close": "Sulje valikko",
     "nav.login": "Kirjaudu sisään",
     "nav.loginDescription": "Siirry tilillesi",
+    "nav.logout": "Kirjaudu ulos",
     "sidebar.mainMenu": "Päävalikko",
     "sidebar.navigation": "Navigointi",
     "sidebar.tagline": "Kielenoppimismatkasi"
@@ -502,6 +521,7 @@ const translations = {
     "nav.close": "Menu sluiten",
     "nav.login": "Inloggen",
     "nav.loginDescription": "Ga naar je account",
+    "nav.logout": "Uitloggen",
     "sidebar.mainMenu": "Hoofdmenu",
     "sidebar.navigation": "Navigatie",
     "sidebar.tagline": "Jouw talenleerreis"
@@ -530,6 +550,7 @@ const translations = {
     "nav.close": "Zamknij menu",
     "nav.login": "Zaloguj się",
     "nav.loginDescription": "Przejdź do swojego konta",
+    "nav.logout": "Wyloguj się",
     "sidebar.mainMenu": "Menu główne",
     "sidebar.navigation": "Nawigacja",
     "sidebar.tagline": "Twoja podróż w nauce języków"
@@ -558,6 +579,7 @@ const translations = {
     "nav.close": "Zavřít nabídku",
     "nav.login": "Přihlásit se",
     "nav.loginDescription": "Přístup k vašemu účtu",
+    "nav.logout": "Odhlásit se",
     "sidebar.mainMenu": "Hlavní nabídka",
     "sidebar.navigation": "Navigace",
     "sidebar.tagline": "Vaše cesta za jazyky"
@@ -573,6 +595,7 @@ const translations = {
     "nav.gamesSection": "Jocuri",
     "nav.login": "Conectează-te",
     "nav.loginDescription": "Accesează-ți contul",
+    "nav.logout": "Deconectare",
     "nav.materials": "Materiale",
     "nav.moments": "Little Moments",
     "nav.open": "Deschide meniul",
@@ -601,6 +624,7 @@ const translations = {
     "nav.gamesSection": "Játékok",
     "nav.login": "Bejelentkezés",
     "nav.loginDescription": "Fiókod elérése",
+    "nav.logout": "Kijelentkezés",
     "nav.materials": "Tananyagok",
     "nav.moments": "Little Moments",
     "nav.open": "Menü megnyitása",
@@ -642,6 +666,7 @@ const translations = {
     "nav.close": "Zatvori izbornik",
     "nav.login": "Prijavi se",
     "nav.loginDescription": "Pristup tvom računu",
+    "nav.logout": "Odjava",
     "sidebar.mainMenu": "Glavni izbornik",
     "sidebar.navigation": "Navigacija",
     "sidebar.tagline": "Tvoje putovanje u učenju jezika"
@@ -670,6 +695,7 @@ const translations = {
     "nav.close": "Zatvori meni",
     "nav.login": "Prijavi se",
     "nav.loginDescription": "Pristup tvom nalogu",
+    "nav.logout": "Одјава",
     "sidebar.mainMenu": "Glavni meni",
     "sidebar.navigation": "Navigacija",
     "sidebar.tagline": "Tvoje putovanje u učenju jezika"
@@ -685,6 +711,7 @@ const translations = {
     "nav.gamesSection": "Игри",
     "nav.login": "Вход",
     "nav.loginDescription": "Достъп до профила ти",
+    "nav.logout": "Изход",
     "nav.materials": "Материали",
     "nav.moments": "Little Moments",
     "nav.open": "Отвори менюто",
@@ -726,6 +753,7 @@ const translations = {
     "nav.close": "Zavrieť ponuku",
     "nav.login": "Prihlásiť sa",
     "nav.loginDescription": "Prístup k vášmu účtu",
+    "nav.logout": "Odhlásiť sa",
     "sidebar.mainMenu": "Hlavná ponuka",
     "sidebar.navigation": "Navigácia",
     "sidebar.tagline": "Vaša cesta za jazykmi"
@@ -754,6 +782,7 @@ const translations = {
     "nav.close": "Uždaryti meniu",
     "nav.login": "Prisijungti",
     "nav.loginDescription": "Prieiti prie paskyros",
+    "nav.logout": "Atsijungti",
     "sidebar.mainMenu": "Pagrindinis meniu",
     "sidebar.navigation": "Navigacija",
     "sidebar.tagline": "Jūsų kalbų mokymosi kelionė"
@@ -782,6 +811,7 @@ const translations = {
     "nav.close": "Aizvērt izvēlni",
     "nav.login": "Pieteikties",
     "nav.loginDescription": "Piekļūt savam kontam",
+    "nav.logout": "Izrakstīties",
     "sidebar.mainMenu": "Galvenā izvēlne",
     "sidebar.navigation": "Navigācija",
     "sidebar.tagline": "Jūsu valodu apguves ceļš"
@@ -810,6 +840,7 @@ const translations = {
     "nav.close": "Sulge menüü",
     "nav.login": "Logi sisse",
     "nav.loginDescription": "Pääse oma kontole",
+    "nav.logout": "Logi välja",
     "sidebar.mainMenu": "Peamenüü",
     "sidebar.navigation": "Navigeerimine",
     "sidebar.tagline": "Sinu keeleõppeteekond"
@@ -838,6 +869,7 @@ const translations = {
     "nav.close": "Loka valmynd",
     "nav.login": "Skrá inn",
     "nav.loginDescription": "Fá aðgang að reikningnum þínum",
+    "nav.logout": "Útskrá",
     "sidebar.mainMenu": "Aðalvalmynd",
     "sidebar.navigation": "Flakk",
     "sidebar.tagline": "Tungumálanámsferðalagið þitt"
@@ -853,6 +885,7 @@ const translations = {
     "nav.gamesSection": "Jocs",
     "nav.login": "Inicia la sessió",
     "nav.loginDescription": "Accedeix al teu compte",
+    "nav.logout": "Tanca la sessió",
     "nav.materials": "Materials",
     "nav.moments": "Little Moments",
     "nav.open": "Obre el menú",
@@ -881,6 +914,7 @@ const translations = {
     "nav.gamesSection": "Παιχνίδια",
     "nav.login": "Σύνδεση",
     "nav.loginDescription": "Πρόσβαση στον λογαριασμό σου",
+    "nav.logout": "Αποσύνδεση",
     "nav.materials": "Υλικό",
     "nav.moments": "Little Moments",
     "nav.open": "Άνοιγμα μενού",
@@ -922,6 +956,7 @@ const translations = {
     "nav.close": "Menüyü kapat",
     "nav.login": "Giriş yap",
     "nav.loginDescription": "Hesabınıza erişin",
+    "nav.logout": "Çıkış yap",
     "sidebar.mainMenu": "Ana menü",
     "sidebar.navigation": "Gezinme",
     "sidebar.tagline": "Dil öğrenme yolculuğunuz"
@@ -950,6 +985,7 @@ const translations = {
     "nav.close": "Закрыть меню",
     "nav.login": "Войти",
     "nav.loginDescription": "Доступ к аккаунту",
+    "nav.logout": "Выйти",
     "sidebar.mainMenu": "Главное меню",
     "sidebar.navigation": "Навигация",
     "sidebar.tagline": "Ваш путь изучения языков"
@@ -978,6 +1014,7 @@ const translations = {
     "nav.close": "Закрити меню",
     "nav.login": "Увійти",
     "nav.loginDescription": "Доступ до облікового запису",
+    "nav.logout": "Вийти",
     "sidebar.mainMenu": "Головне меню",
     "sidebar.navigation": "Навігація",
     "sidebar.tagline": "Ваша подорож вивчення мов"
@@ -1006,6 +1043,7 @@ const translations = {
     "nav.close": "إغلاق القائمة",
     "nav.login": "تسجيل الدخول",
     "nav.loginDescription": "الوصول إلى حسابك",
+    "nav.logout": "تسجيل الخروج",
     "sidebar.mainMenu": "القائمة الرئيسية",
     "sidebar.navigation": "التنقل",
     "sidebar.tagline": "رحلتك في تعلم اللغات"
@@ -1021,6 +1059,7 @@ const translations = {
     "nav.gamesSection": "गेम",
     "nav.login": "लॉग इन",
     "nav.loginDescription": "अपने खाते तक पहुँचें",
+    "nav.logout": "लॉग आउट",
     "nav.materials": "सामग्री",
     "nav.moments": "Little Moments",
     "nav.open": "मेनू खोलें",
@@ -1049,6 +1088,7 @@ const translations = {
     "nav.gamesSection": "গেম",
     "nav.login": "লগ ইন",
     "nav.loginDescription": "আপনার অ্যাকাউন্টে যান",
+    "nav.logout": "লগ আউট",
     "nav.materials": "উপকরণ",
     "nav.moments": "Little Moments",
     "nav.open": "মেনু খুলুন",
@@ -1090,6 +1130,7 @@ const translations = {
     "nav.close": "مینیو بند کریں",
     "nav.login": "لاگ ان کریں",
     "nav.loginDescription": "اپنے اکاؤنٹ تک رسائی",
+    "nav.logout": "لاگ آؤٹ",
     "sidebar.mainMenu": "مین مینیو",
     "sidebar.navigation": "نیویگیشن",
     "sidebar.tagline": "آپ کا زبان سیکھنے کا سفر"
@@ -1118,6 +1159,7 @@ const translations = {
     "nav.close": "بستن منو",
     "nav.login": "ورود",
     "nav.loginDescription": "دسترسی به حساب شما",
+    "nav.logout": "خروج",
     "sidebar.mainMenu": "منوی اصلی",
     "sidebar.navigation": "ناوبری",
     "sidebar.tagline": "سفر یادگیری زبان شما"
@@ -1133,6 +1175,7 @@ const translations = {
     "nav.gamesSection": "משחקים",
     "nav.login": "התחברות",
     "nav.loginDescription": "גישה לחשבון שלך",
+    "nav.logout": "התנתק",
     "nav.materials": "חומרים",
     "nav.moments": "Little Moments",
     "nav.open": "פתיחת תפריט",
@@ -1161,6 +1204,7 @@ const translations = {
     "nav.gamesSection": "เกม",
     "nav.login": "เข้าสู่ระบบ",
     "nav.loginDescription": "เข้าถึงบัญชีของคุณ",
+    "nav.logout": "ออกจากระบบ",
     "nav.materials": "สื่อการเรียน",
     "nav.moments": "Little Moments",
     "nav.open": "เปิดเมนู",
@@ -1189,6 +1233,7 @@ const translations = {
     "nav.gamesSection": "Trò chơi",
     "nav.login": "Đăng nhập",
     "nav.loginDescription": "Truy cập tài khoản của bạn",
+    "nav.logout": "Đăng xuất",
     "nav.materials": "Tài liệu",
     "nav.moments": "Little Moments",
     "nav.open": "Mở menu",
@@ -1230,6 +1275,7 @@ const translations = {
     "nav.close": "Tutup menu",
     "nav.login": "Log masuk",
     "nav.loginDescription": "Akses akaun anda",
+    "nav.logout": "Log keluar",
     "sidebar.mainMenu": "Menu utama",
     "sidebar.navigation": "Navigasi",
     "sidebar.tagline": "Perjalanan pembelajaran bahasa anda"
@@ -1258,6 +1304,7 @@ const translations = {
     "nav.close": "Isara ang menu",
     "nav.login": "Mag-log in",
     "nav.loginDescription": "I-access ang account mo",
+    "nav.logout": "Mag-log out",
     "sidebar.mainMenu": "Pangunahing menu",
     "sidebar.navigation": "Pag-navigate",
     "sidebar.tagline": "Ang iyong paglalakbay sa pag-aaral ng wika"
@@ -1286,6 +1333,7 @@ const translations = {
     "nav.close": "Ti àtòjọ",
     "nav.login": "Wọlé",
     "nav.loginDescription": "Wọlé sí àkáǹtì rẹ",
+    "nav.logout": "Jáde",
     "sidebar.mainMenu": "Àtòjọ àkọ́kọ́",
     "sidebar.navigation": "Ìtọ́sọ́nà",
     "sidebar.tagline": "Ìrìn-àjò ẹ̀kọ́ èdè rẹ"
@@ -1314,6 +1362,7 @@ const translations = {
     "nav.close": "Rufe menu",
     "nav.login": "Shiga",
     "nav.loginDescription": "Shiga asusun ka",
+    "nav.logout": "Fita",
     "sidebar.mainMenu": "Babban menu",
     "sidebar.navigation": "Kewayawa",
     "sidebar.tagline": "Tafiyar koyon harshen ka"
@@ -1342,6 +1391,7 @@ const translations = {
     "nav.close": "Funga menyu",
     "nav.login": "Ingia",
     "nav.loginDescription": "Fikia akaunti yako",
+    "nav.logout": "Toka",
     "sidebar.mainMenu": "Menyu kuu",
     "sidebar.navigation": "Urambazaji",
     "sidebar.tagline": "Safari yako ya kujifunza lugha"
@@ -1350,6 +1400,13 @@ const translations = {
 
 export default function AnkiSidebar() {
   const [open, setOpen] = useState(false);
+  const [authUser, setAuthUser] = useState<User | null>(null);
+  useEffect(() => onAuthStateChanged(auth, (user) => setAuthUser(user)), []);
+  const handleLogout = async () => {
+    try { await signOut(auth); } catch {}
+    setOpen(false);
+    window.location.href = "/login";
+  };
   const pathname = usePathname();
   const { language } = useLanguage();
 
@@ -1552,26 +1609,46 @@ export default function AnkiSidebar() {
         </nav>
 
         <div className="border-t border-stone-200/80 p-4">
-          <Link
-            href="/login"
-            onClick={() => setOpen(false)}
-            className="flex items-center gap-3 rounded-xl
-              bg-[#292D27] p-3.5 text-white
-              transition hover:bg-[#3A4037]"
-          >
-            <UserRound size={20} strokeWidth={1.7} />
-
-            <span className="min-w-0 flex-1">
-              <span className="block text-sm font-medium">
-                {t("nav.login")}
+          {authUser ? (
+            <button
+              type="button"
+              onClick={() => void handleLogout()}
+              className="flex w-full items-center gap-3 rounded-xl
+                bg-[#292D27] p-3.5 text-left text-white
+                transition hover:bg-[#3A4037]"
+            >
+              <LogOut size={20} strokeWidth={1.7} />
+              <span className="min-w-0 flex-1">
+                <span className="block text-sm font-medium">
+                  {t("nav.logout")}
+                </span>
+                {authUser.email && (
+                  <span className="mt-0.5 block truncate text-xs text-stone-300">
+                    {authUser.email}
+                  </span>
+                )}
               </span>
-              <span className="mt-0.5 block text-xs text-stone-300">
-                {t("nav.loginDescription")}
+            </button>
+          ) : (
+            <Link
+              href="/login"
+              onClick={() => setOpen(false)}
+              className="flex items-center gap-3 rounded-xl
+                bg-[#292D27] p-3.5 text-white
+                transition hover:bg-[#3A4037]"
+            >
+              <UserRound size={20} strokeWidth={1.7} />
+              <span className="min-w-0 flex-1">
+                <span className="block text-sm font-medium">
+                  {t("nav.login")}
+                </span>
+                <span className="mt-0.5 block text-xs text-stone-300">
+                  {t("nav.loginDescription")}
+                </span>
               </span>
-            </span>
-
-            <ArrowUpRight size={18} />
-          </Link>
+              <ArrowUpRight size={18} />
+            </Link>
+          )}
 
           <p
             className="mt-4 text-center text-[10px]
