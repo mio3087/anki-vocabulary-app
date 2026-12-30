@@ -496,111 +496,118 @@ export default function DataManagement({ decks, folders, records, setDecks, setF
     } finally { setRestoreBusy(false); }
   };
 
-  // ---- render helpers ----
+  // ---- render（初見でも分かる3入口: 保存する／取り込む／デッキ交換） ----
+  const [openSection, setOpenSection] = useState<"save" | "import" | "exchange" | null>(null);
+  const stripNum = (s: string) => s.replace(/^[①②③1-3][.、．\s]*/, "");
+  const entryBtn = (key: "save" | "import" | "exchange", icon: string, label: string) => (
+    <button type="button" className={`dm-entry${openSection === key ? " active" : ""}`}
+      aria-expanded={openSection === key}
+      onClick={() => setOpenSection(openSection === key ? null : key)}>
+      <span className="dm-icon">{icon}</span>{label}
+      <span className="dm-chev">{openSection === key ? "▾" : "▸"}</span>
+    </button>
+  );
 
   return (
+    <div>
+      {entryBtn("save", "⤓", t.saveData)}
+      {openSection === "save" && (
+        <section className="dm-section">
+          <p className="muted small">
+            {lastBackupAt
+              ? `${t.lastBackup}: ${new Date(lastBackupAt).toLocaleDateString()} ${new Date(lastBackupAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`
+              : t.noBackupYet}
+          </p>
+          <button type="button" className="primary-btn wide big" onClick={downloadFullBackup}>
+            ⤓ {t.fullBackupBtn}
+            <small> {decks.length}{t.decksUnit}・{totalWords.toLocaleString()}{t.wordsUnit}・{records.length}{t.recordsUnit}</small>
+          </button>
+          <div className="row" style={{ marginTop: 12 }}>
+            <button type="button" className="ghost-btn" style={{ flex: 1, padding: 16 }} onClick={downloadAllJson}>⤓ JSON</button>
+            <button type="button" className="ghost-btn" style={{ flex: 1, padding: 16 }} disabled={decks.length === 0} onClick={() => void downloadAllCsv()}>⤓ {t.csvExportAll}</button>
+          </div>
+        </section>
+      )}
 
-          <section className="panel">
-            <p className="muted small">
-              {lastBackupAt
-                ? `${t.lastBackup}: ${new Date(lastBackupAt).toLocaleDateString()} ${new Date(lastBackupAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`
-                : t.noBackupYet}
-            </p>
-            <button type="button" className="primary-btn wide" onClick={downloadFullBackup}>
-              ⤓ {t.fullBackupBtn}
-              <small> {decks.length}{t.decksUnit}・{totalWords.toLocaleString()}{t.wordsUnit}・{records.length}{t.recordsUnit}</small>
-            </button>
-            <div className="row">
-              <button type="button" className="ghost-btn" onClick={downloadAllJson}>⤓ JSON</button>
-              <button type="button" className="ghost-btn" disabled={decks.length === 0} onClick={() => void downloadAllCsv()}>⤓ {t.csvExportAll}</button>
+      {entryBtn("import", "⤒", t.importData)}
+      {openSection === "import" && (
+        <section className="dm-section">
+          <h3 className="sub-heading">⤒ {t.csvImport}</h3>
+          <p className="muted small" style={{ fontFamily: "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace", fontSize: 12, userSelect: "all", overflowX: "auto", whiteSpace: "nowrap", paddingBottom: 2 }}>単語, 発音記号・拼音・ハングル発音, 母国語, 例文, 例文の母国語訳</p>
+          <label className="field-label">{t.destination}</label>
+          <select className="input" value={csvDest} onChange={(e) => setCsvDest(e.target.value)}>
+            <option value="__new__">{t.newDeckPerFile}</option>
+            {decks.map((d) => <option key={d.name} value={d.name}>{d.name}</option>)}
+          </select>
+          <label className="field-label">{t.deckLanguage}</label>
+          <select className="input" value={csvLang} onChange={(e) => setCsvLang(e.target.value)}>
+            {languageOptions.map(([code, label]) => <option key={code} value={code}>{language === "ja" ? label : langName(code)}</option>)}
+          </select>
+          <label className="file-btn">
+            ① {stripNum(t.chooseCsv)}{csvFiles.length > 0 ? ` (${csvFiles.length})` : ""}
+            <input type="file" accept=".csv,text/csv" multiple hidden
+              onChange={(e) => setCsvFiles(e.target.files ? [...e.target.files] : [])} />
+          </label>
+          <button type="button" className="primary-btn wide big" disabled={csvFiles.length === 0 || csvBusy} onClick={() => void runCsvImport()}>
+            {csvBusy ? "…" : `② ${stripNum(t.doImport)}`}
+          </button>
+
+          <h3 className="sub-heading">{t.jsonAddTitle}</h3>
+          <label className="field-label">{t.dupPolicy}</label>
+          <select className="input" value={dupMode} onChange={(e) => { setDupMode(e.target.value as "rename" | "skip"); setAddPreview(null); }}>
+            <option value="rename">{t.dupRename}</option>
+            <option value="skip">{t.dupSkip}</option>
+          </select>
+          <label className="file-btn">
+            ① {stripNum(t.chooseJson)}
+            <input type="file" accept=".json,application/json" hidden onChange={(e) => void handleAddFile(e)} />
+          </label>
+          {addPreview && (
+            <div className="preview">
+              <p>+{addPreview.decks.length}{t.decksUnit}・+{addPreview.sourceWords.toLocaleString()}{t.wordsUnit}</p>
+              {addPreview.renamed.map((r) => <p key={r} className="muted small">{r}</p>)}
+              {addPreview.split.map((r) => <p key={r} className="muted small">{r}</p>)}
+              {addPreview.skipped.map((r) => <p key={r} className="muted small">{t.skipped}: {r}</p>)}
+              {addPreview.emptySkipped > 0 && <p className="muted small">{t.emptySkipped}: {addPreview.emptySkipped}</p>}
+              <label className="check">
+                <input type="checkbox" checked={addConfirmed} onChange={(e) => setAddConfirmed(e.target.checked)} />
+                {t.confirmCheck}
+              </label>
+              <button type="button" className="primary-btn wide big" disabled={!addConfirmed || addBusy || addPreview.decks.length === 0}
+                onClick={() => void executeAdd()}>
+                {addBusy ? "…" : `② ${t.executeAdd}`}
+              </button>
             </div>
+          )}
 
-            <h3 className="sub-heading">⇄ {t.deckExchange}</h3>
-            <select className="input" aria-label={t.chooseDeck} value={exportDeckName || decks[0]?.name || ""}
-              onChange={(e) => setExportDeckName(e.target.value)}>
-              {decks.map((d) => <option key={d.name} value={d.name}>{d.name}（{langName(d.language)}・{d.cards.length.toLocaleString()}{t.wordsUnit}）</option>)}
-            </select>
-            <button type="button" className="ghost-btn wide" disabled={decks.length === 0}
-              onClick={() => { const d = decks.find((x) => x.name === (exportDeckName || decks[0]?.name)); if (d) downloadDeckJson(d); }}>
-              ⤓ {t.deckExport} (JSON)
-            </button>
-            <label className="file-btn">
-              ⤒ {t.deckImport} (JSON)
-              <input type="file" accept=".json,application/json" hidden onChange={(e) => void handleShareFile(e)} />
-            </label>
-            {sharePreview && (
-              <div className="preview">
-                {sharePreview.decks.map((d) => (
-                  <p key={d.name}>{d.name}（{langName(d.language)}）・{d.cards.length.toLocaleString()}{t.wordsUnit}</p>
-                ))}
-                {sharePreview.renamed.map((r) => <p key={r} className="muted small">{r}</p>)}
-                {sharePreview.split.map((r) => <p key={r} className="muted small">{r}</p>)}
-                <label className="check">
-                  <input type="checkbox" checked={shareConfirmed} onChange={(e) => setShareConfirmed(e.target.checked)} />
-                  {t.confirmCheck}
-                </label>
-                <button type="button" className="primary-btn wide" disabled={!shareConfirmed || shareBusy || sharePreview.decks.length === 0}
-                  onClick={() => void executeShareImport()}>
-                  {shareBusy ? "…" : t.deckImport}
-                </button>
-              </div>
-            )}
-
+          <div className="dm-danger">
             <h3 className="sub-heading">{t.restoreTitle}</h3>
             <label className="file-btn">
-              {t.chooseBackupFile}
+              ① {stripNum(t.chooseBackupFile)}
               <input type="file" accept=".json,application/json" hidden onChange={(e) => void handleRestoreFile(e)} />
             </label>
             {restorePreview && (
               <div className="preview">
                 <p>{decks.length} → {restorePreview.decks.length}{t.decksUnit}・{totalWords.toLocaleString()} → {restorePreview.decks.reduce((n, d) => n + d.cards.length, 0).toLocaleString()}{t.wordsUnit}・{records.length} → {restorePreview.studyRecords.length}{t.recordsUnit}</p>
                 <button type="button" className="ghost-btn wide" onClick={() => { downloadFullBackup(); setRestoreBackupDone(true); }}>
-                  {t.autoBackupStep}{restoreBackupDone ? " ✓" : ""}
+                  ② {stripNum(t.autoBackupStep)}{restoreBackupDone ? " ✓" : ""}
                 </button>
                 <label className="check">
                   <input type="checkbox" checked={restoreConfirmed} onChange={(e) => setRestoreConfirmed(e.target.checked)} />
                   {t.confirmCheck}
                 </label>
                 {restoreError && <p className="error">{restoreError}</p>}
-                <button type="button" className="primary-btn wide" disabled={!restoreBackupDone || !restoreConfirmed || restoreBusy}
+                <button type="button" className="dm-danger-btn wide" disabled={!restoreBackupDone || !restoreConfirmed || restoreBusy}
                   onClick={() => void executeRestore()}>
-                  {restoreBusy ? "…" : restoreError ? t.retryBtn : t.executeRestore}
-                </button>
-              </div>
-            )}
-
-            <h3 className="sub-heading">{t.jsonAddTitle}</h3>
-            <label className="field-label">{t.dupPolicy}</label>
-            <select className="input" value={dupMode} onChange={(e) => { setDupMode(e.target.value as "rename" | "skip"); setAddPreview(null); }}>
-              <option value="rename">{t.dupRename}</option>
-              <option value="skip">{t.dupSkip}</option>
-            </select>
-            <label className="file-btn">
-              {t.chooseJson}
-              <input type="file" accept=".json,application/json" hidden onChange={(e) => void handleAddFile(e)} />
-            </label>
-            {addPreview && (
-              <div className="preview">
-                <p>+{addPreview.decks.length}{t.decksUnit}・+{addPreview.sourceWords.toLocaleString()}{t.wordsUnit}</p>
-                {addPreview.renamed.map((r) => <p key={r} className="muted small">{r}</p>)}
-                {addPreview.split.map((r) => <p key={r} className="muted small">{r}</p>)}
-                {addPreview.skipped.map((r) => <p key={r} className="muted small">{t.skipped}: {r}</p>)}
-                {addPreview.emptySkipped > 0 && <p className="muted small">{t.emptySkipped}: {addPreview.emptySkipped}</p>}
-                <label className="check">
-                  <input type="checkbox" checked={addConfirmed} onChange={(e) => setAddConfirmed(e.target.checked)} />
-                  {t.confirmCheck}
-                </label>
-                <button type="button" className="primary-btn wide" disabled={!addConfirmed || addBusy || addPreview.decks.length === 0}
-                  onClick={() => void executeAdd()}>
-                  {addBusy ? "…" : t.executeAdd}
+                  {restoreBusy ? "…" : restoreError ? t.retryBtn : `③ ${t.executeRestore}`}
                 </button>
               </div>
             )}
 
             <h3 className="sub-heading">{t.replaceTitle}</h3>
-            <button type="button" className="ghost-btn wide" onClick={downloadCurrentBackup}>{t.backup}{replaceBackupDone ? " ✓" : ""}</button>
+            <button type="button" className="ghost-btn wide" onClick={downloadCurrentBackup}>① {stripNum(t.backup)}{replaceBackupDone ? " ✓" : ""}</button>
             <label className="file-btn">
-              {t.chooseJson}
+              ② {stripNum(t.chooseJson)}
               <input type="file" accept=".json,application/json" hidden onChange={(e) => void handleReplaceFile(e)} />
             </label>
             {replacePreview && (
@@ -613,33 +620,53 @@ export default function DataManagement({ decks, folders, records, setDecks, setF
                   <input type="checkbox" checked={replaceConfirmed} onChange={(e) => setReplaceConfirmed(e.target.checked)} />
                   {t.confirmCheck}
                 </label>
-                <button type="button" className="primary-btn wide" disabled={!replaceBackupDone || !replaceConfirmed || replaceBusy}
+                <button type="button" className="dm-danger-btn wide" disabled={!replaceBackupDone || !replaceConfirmed || replaceBusy}
                   onClick={() => void executeReplace()}>
-                  {replaceBusy ? "…" : t.executeReplace}
+                  {replaceBusy ? "…" : `③ ${t.executeReplace}`}
                 </button>
               </div>
             )}
+          </div>
+        </section>
+      )}
 
-            <h3 className="sub-heading">⤒ {t.csvImport}</h3>
-            <p className="muted small" style={{ fontFamily: "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace", fontSize: 12, userSelect: "all", overflowX: "auto", whiteSpace: "nowrap", paddingBottom: 2 }}>単語, 発音記号・拼音・ハングル発音, 母国語, 例文, 例文の母国語訳</p>
-            <label className="field-label">{t.destination}</label>
-            <select className="input" value={csvDest} onChange={(e) => setCsvDest(e.target.value)}>
-              <option value="__new__">{t.newDeckPerFile}</option>
-              {decks.map((d) => <option key={d.name} value={d.name}>{d.name}</option>)}
-            </select>
-            <label className="field-label">{t.deckLanguage}</label>
-            <select className="input" value={csvLang} onChange={(e) => setCsvLang(e.target.value)}>
-              {languageOptions.map(([code, label]) => <option key={code} value={code}>{language === "ja" ? label : langName(code)}</option>)}
-            </select>
-            <label className="file-btn">
-              {t.chooseCsv}{csvFiles.length > 0 ? ` (${csvFiles.length})` : ""}
-              <input type="file" accept=".csv,text/csv" multiple hidden
-                onChange={(e) => setCsvFiles(e.target.files ? [...e.target.files] : [])} />
-            </label>
-            <button type="button" className="primary-btn wide" disabled={csvFiles.length === 0 || csvBusy} onClick={() => void runCsvImport()}>
-              {csvBusy ? "…" : t.doImport}
-            </button>
-          </section>
+      {entryBtn("exchange", "⇄", t.deckExchange)}
+      {openSection === "exchange" && (
+        <section className="dm-section">
+          <h3 className="sub-heading">⤓ {t.deckExport} (JSON)</h3>
+          <select className="input" aria-label={t.chooseDeck} value={exportDeckName || decks[0]?.name || ""}
+            onChange={(e) => setExportDeckName(e.target.value)}>
+            {decks.map((d) => <option key={d.name} value={d.name}>{d.name}（{langName(d.language)}・{d.cards.length.toLocaleString()}{t.wordsUnit}）</option>)}
+          </select>
+          <button type="button" className="primary-btn wide big" disabled={decks.length === 0}
+            onClick={() => { const d = decks.find((x) => x.name === (exportDeckName || decks[0]?.name)); if (d) downloadDeckJson(d); }}>
+            ⤓ {t.deckExport}
+          </button>
 
+          <h3 className="sub-heading">⤒ {t.deckImport} (JSON)</h3>
+          <label className="file-btn">
+            ① {stripNum(t.chooseJson)}
+            <input type="file" accept=".json,application/json" hidden onChange={(e) => void handleShareFile(e)} />
+          </label>
+          {sharePreview && (
+            <div className="preview">
+              {sharePreview.decks.map((d) => (
+                <p key={d.name}>{d.name}（{langName(d.language)}）・{d.cards.length.toLocaleString()}{t.wordsUnit}</p>
+              ))}
+              {sharePreview.renamed.map((r) => <p key={r} className="muted small">{r}</p>)}
+              {sharePreview.split.map((r) => <p key={r} className="muted small">{r}</p>)}
+              <label className="check">
+                <input type="checkbox" checked={shareConfirmed} onChange={(e) => setShareConfirmed(e.target.checked)} />
+                {t.confirmCheck}
+              </label>
+              <button type="button" className="primary-btn wide big" disabled={!shareConfirmed || shareBusy || sharePreview.decks.length === 0}
+                onClick={() => void executeShareImport()}>
+                {shareBusy ? "…" : `② ${t.deckImport}`}
+              </button>
+            </div>
+          )}
+        </section>
+      )}
+    </div>
   );
 }
