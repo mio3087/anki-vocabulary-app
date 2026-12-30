@@ -36,11 +36,11 @@ export default function DataManagementPage() {
     (async () => {
       setLoading(true); setLoadError("");
       try {
-        const folderSnap = await getDocs(collection(db, "folders"));
+        const folderSnap = await getDocs(collection(db, "users", authUser.uid, "folders"));
         const loadedFolders: Folder[] = folderSnap.docs.map((item, i) => ({
           id: item.id, name: item.data().name || item.id, order: item.data().order ?? i,
         }));
-        const deckSnap = await getDocs(collection(db, "decks"));
+        const deckSnap = await getDocs(collection(db, "users", authUser.uid, "decks"));
         const loadedDecks: Deck[] = deckSnap.docs.map((item, i) => {
           const data = item.data();
           return {
@@ -68,7 +68,7 @@ export default function DataManagementPage() {
           };
         });
         loadedDecks.sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
-        const recordSnap = await getDocs(collection(db, "studyRecords"));
+        const recordSnap = await getDocs(collection(db, "users", authUser.uid, "studyRecords"));
         const loadedRecords: StudyRecord[] = recordSnap.docs.map((item) => {
           const data = item.data();
           return {
@@ -97,7 +97,9 @@ export default function DataManagementPage() {
   }, [authReady, authUser]);
 
   const persistDeck = async (deck: Deck) => {
-    await setDoc(doc(db, "decks", deck.name), stripUndefined(deck) as Deck);
+    const uid = auth.currentUser?.uid;
+    if (!uid) throw new Error(t.loginNeeded);
+    await setDoc(doc(db, "users", uid, "decks", deck.name), stripUndefined(deck) as Deck);
   };
 
   const langName = (code: string) => {
@@ -138,6 +140,7 @@ export default function DataManagementPage() {
         language={language}
         langName={langName}
         persistDeck={persistDeck}
+        uid={authUser?.uid ?? ""}
         setMessage={setMessage}
       />
       <p className="tagline">{t.tagline}</p>
