@@ -11,9 +11,9 @@ import {
 } from "@/app/component/AppLanguage";
 
 export const appLanguages: { value: AppLanguage; label: string }[] = [
+  { value: "en", label: "English" },
   { value: "ja", label: "日本語" },
   { value: "de", label: "Deutsch" },
-  { value: "en", label: "English" },
   { value: "zh-CN", label: "简体中文" },
   { value: "zh-TW", label: "繁體中文" },
   { value: "es", label: "Español" },
@@ -62,8 +62,11 @@ export const appLanguages: { value: AppLanguage; label: string }[] = [
 
 export default function LanguagePicker({
   compact = false,
+  placement = "down",
 }: {
   compact?: boolean;
+  // "up": 画面下部（サイドバー下）で選択肢がはみ出さないよう上方向に開く
+  placement?: "up" | "down";
 }) {
   const { language, setLanguage } = useLanguage();
   const [open, setOpen] = useState(false);
@@ -139,8 +142,18 @@ export default function LanguagePicker({
         <div
           style={{
             position: compact ? "absolute" : "static",
-            top: compact ? "calc(100% + 6px)" : undefined,
-            insetInlineEnd: compact ? 0 : undefined,
+            top:
+              compact && placement === "down"
+                ? "calc(100% + 6px)"
+                : undefined,
+            bottom:
+              compact && placement === "up"
+                ? "calc(100% + 6px)"
+                : undefined,
+            insetInlineStart:
+              compact && placement === "up" ? 0 : undefined,
+            insetInlineEnd:
+              compact && placement === "down" ? 0 : undefined,
             zIndex: 90,
             width: compact ? 240 : "100%",
             maxWidth: "86vw",

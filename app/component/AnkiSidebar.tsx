@@ -871,7 +871,7 @@ export default function AnkiSidebar() {
 
         <div className="mx-4 border-t border-stone-200/80 px-1 pb-5 pt-4">
           <div className="mb-3 flex">
-            <LanguagePicker compact />
+            <LanguagePicker compact placement="up" />
           </div>
           {authUser ? (
             <div className="flex items-center gap-2">
