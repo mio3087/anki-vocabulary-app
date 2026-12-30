@@ -9,10 +9,10 @@ import { useLanguage } from "@/app/component/AppLanguage";
 import { auth, db } from "@/lib/firebase";
 import {
   L, createId, dateKey, deckStats, downloadAllDecksJson, downloadDeckCsv, downloadDeckJson,
-  fmtDuration, fmtEstimate, languageLabelJa, languageOptions, levelOf,
+  fmtDuration, fmtEstimate, languageLabelJa, languageOptions, levelOf, parseCsv,
   rateColor, recordTimestamp, saveFullBackup, shuffle, stripUndefined,
   vocabStyles as styles, xpOf,
-  type Card, type Deck, type Folder, type Format, type Labels, type Mode,
+  type Card, type Deck, type Folder, type Format, type Labels, type LearningStatus, type Mode,
   type StudyRecord, type View,
 } from "@/app/component/vocabShared";
 import { collection, deleteDoc, doc, getDocs, setDoc } from "firebase/firestore";
@@ -54,6 +54,10 @@ export default function Page() {
   const [cardExample, setCardExample] = useState("");
   const [cardExampleMeaning, setCardExampleMeaning] = useState("");
   const [savingCard, setSavingCard] = useState(false);
+  const [deckPanel, setDeckPanel] = useState<"add" | "import" | null>(null);
+  const [importPreview, setImportPreview] = useState<{ cards: Card[]; fileName: string } | null>(null);
+  const [importConfirmed, setImportConfirmed] = useState(false);
+  const [importBusy, setImportBusy] = useState(false);
   const [addLangValue, setAddLangValue] = useState("fr-FR");
 
   // study session
@@ -404,6 +408,60 @@ export default function Page() {
     finally { setSavingCard(false); }
   };
 
+
+  // ---- デッキ画面: CSV / JSONインポート（このデッキへ追加） ----
+  const blankCard = (front: string, pinyin: string, japanese: string, example: string, exampleJapanese: string): Card => ({
+    id: createId(), front, pinyin, japanese, example, exampleJapanese,
+    reviewCount: 0, correctCount: 0, incorrectCount: 0, correctStreak: 0,
+    lastReviewedAt: 0, learningStatus: "unlearned" as LearningStatus, nextReviewAt: null,
+  });
+
+  const handleDeckImportFile = async (file: File) => {
+    setImportPreview(null); setImportConfirmed(false);
+    try {
+      const text = await file.text();
+      let cards: Card[] = [];
+      if (/\.json$/i.test(file.name) || /^\s*[[{]/.test(text)) {
+        const parsed = JSON.parse(text) as Record<string, unknown>;
+        const rawDecks: Record<string, unknown>[] = Array.isArray(parsed.decks)
+          ? (parsed.decks as Record<string, unknown>[])
+          : [((parsed.deck as Record<string, unknown>) ?? parsed)];
+        for (const d of rawDecks) {
+          const words = (Array.isArray(d.words) ? d.words : Array.isArray(d.cards) ? d.cards : []) as Record<string, unknown>[];
+          for (const w of words) {
+            const front = String(w.front ?? w.word ?? "").trim();
+            if (!front) continue;
+            cards.push(blankCard(front,
+              String(w.pinyin ?? w.pronunciation ?? "").trim(),
+              String(w.japanese ?? w.meaning ?? "").trim(),
+              String(w.example ?? "").trim(),
+              String(w.exampleJapanese ?? w.exampleMeaning ?? "").trim()));
+          }
+        }
+      } else {
+        cards = parseCsv(text)
+          .filter((r) => r[0]?.trim() && !/^(単語|word|front)$/i.test(r[0].trim()))
+          .map((r) => blankCard((r[0] || "").trim(), (r[1] || "").trim(), (r[2] || "").trim(), (r[3] || "").trim(), (r[4] || "").trim()));
+      }
+      if (cards.length === 0) { setMessage(`CSV / JSON ✕ ${t.errBadFormat}`); return; }
+      setMessage("");
+      setImportPreview({ cards, fileName: file.name });
+    } catch (e) { setMessage(e instanceof Error ? e.message : String(e)); }
+  };
+
+  const executeDeckImport = async () => {
+    if (!currentDeck || !importPreview || importBusy) return;
+    setImportBusy(true);
+    try {
+      const updated: Deck = { ...currentDeck, cards: [...currentDeck.cards, ...importPreview.cards] };
+      await persistDeck(updated);
+      setDecks((prev) => prev.map((d) => (d.name === updated.name ? updated : d)));
+      setMessage(`${importPreview.cards.length.toLocaleString()}${t.wordsUnit} ✓`);
+      setImportPreview(null); setImportConfirmed(false); setDeckPanel(null);
+    } catch (e) { setMessage(e instanceof Error ? e.message : String(e)); }
+    finally { setImportBusy(false); }
+  };
+
   const renameDeck = async (deck: Deck) => {
     const name = (renameValue ?? "").trim().replace(/\//g, "／");
     if (!name || name === deck.name) { setRenameValue(null); return; }
@@ -457,7 +515,7 @@ export default function Page() {
     const st = deckStats(deck, decks, records);
     return (
       <div key={deck.name} className="deck-card">
-        <button type="button" className="deck-card-main" onClick={() => { setCurrentDeckName(deck.name); setView("deck"); setMessage(""); }}>
+        <button type="button" className="deck-card-main" onClick={() => { setCurrentDeckName(deck.name); setView("deck"); setMessage(""); setDeckPanel(null); setImportPreview(null); }}>
           {deck.coverImageUrl ? (
             // eslint-disable-next-line @next/next/no-img-element
             <img src={deck.coverImageUrl} alt="" className="deck-cover" />
@@ -641,6 +699,50 @@ export default function Page() {
               </div>
             </div>
 
+            <div className="create-row">
+              <button type="button" className="pill-btn create-btn"
+                onClick={() => { setDeckPanel((v) => (v === "add" ? null : "add")); setCardDeckName(currentDeck.name); }}>＋ {t.newCard}</button>
+              <button type="button" className="pill-btn create-btn"
+                onClick={() => setDeckPanel((v) => (v === "import" ? null : "import"))}>⤒ {t.csvReadIn}</button>
+            </div>
+
+            {deckPanel === "add" && (
+              <div className="panel">
+                <input className="input" placeholder={t.word} value={cardFront} onChange={(e) => setCardFront(e.target.value)} />
+                <input className="input" placeholder={t.pronunciation} value={cardPron} onChange={(e) => setCardPron(e.target.value)} />
+                <input className="input" placeholder={t.meaning} value={cardMeaning} onChange={(e) => setCardMeaning(e.target.value)} />
+                <input className="input" placeholder={t.example} value={cardExample} onChange={(e) => setCardExample(e.target.value)} />
+                <input className="input" placeholder={t.exampleMeaning} value={cardExampleMeaning} onChange={(e) => setCardExampleMeaning(e.target.value)} />
+                <button type="button" className="primary-btn wide big" disabled={!cardFront.trim() || savingCard}
+                  onClick={() => void addCard()}>＋ {t.newCard}</button>
+                <button type="button" className="ghost-btn wide" onClick={() => setDeckPanel(null)}>{t.cancel}</button>
+              </div>
+            )}
+
+            {deckPanel === "import" && (
+              <div className="panel">
+                <p className="muted small" style={{ fontFamily: "monospace", overflowX: "auto", whiteSpace: "nowrap", userSelect: "all" }}>単語, 発音記号・拼音・ハングル発音, 母国語, 例文, 例文の母国語訳</p>
+                <label className="file-btn">
+                  {t.chooseCsv} / JSON
+                  <input type="file" accept=".csv,.json,text/csv,application/json" hidden
+                    onChange={(e) => { const f = e.target.files?.[0]; if (f) void handleDeckImportFile(f); e.target.value = ""; }} />
+                </label>
+                {importPreview && (
+                  <>
+                    <p className="preview">{importPreview.fileName}・＋{importPreview.cards.length.toLocaleString()}{t.wordsUnit}</p>
+                    <p className="muted small">{importPreview.cards.slice(0, 5).map((c) => c.front).join(" / ")}{importPreview.cards.length > 5 ? " …" : ""}</p>
+                    <label className="check">
+                      <input type="checkbox" checked={importConfirmed} onChange={(e) => setImportConfirmed(e.target.checked)} />
+                      {t.confirmCheck}
+                    </label>
+                    <button type="button" className="primary-btn wide big" disabled={!importConfirmed || importBusy}
+                      onClick={() => void executeDeckImport()}>⤒ {t.doImport}</button>
+                  </>
+                )}
+                <button type="button" className="ghost-btn wide" onClick={() => { setDeckPanel(null); setImportPreview(null); }}>{t.cancel}</button>
+              </div>
+            )}
+
             <div className="format-row" role="group">
               {([["choice", t.choice4], ["card", t.cardFormat], ["audio", t.audioOnly]] as [Format, string][]).map(([f, label]) => (
                 <button key={f} type="button" className={`chip ${format === f ? "active" : ""}`} onClick={() => setFormat(f)}>{label}</button>
@@ -677,7 +779,7 @@ export default function Page() {
             <div className="panel">
               {renameValue === null ? (
                 <div className="row">
-                  <button type="button" className="ghost-btn" onClick={() => downloadDeckCsv(currentDeck)}>⤓ CSV</button>
+                  <button type="button" className="ghost-btn" onClick={() => downloadDeckCsv(currentDeck)}>⤓ {t.csvWriteOut}</button>
                   <button type="button" className="ghost-btn" onClick={() => downloadDeckJson(currentDeck)}>⤓ {t.deckExport}</button>
                   <button type="button" className="ghost-btn" onClick={() => setRenameValue(currentDeck.name)}>{t.rename}</button>
                   <button type="button" className="danger-btn" onClick={() => void deleteDeck(currentDeck)}>{t.deleteDeck}</button>
