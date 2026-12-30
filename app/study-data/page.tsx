@@ -2,7 +2,8 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { db } from "@/lib/firebase";
+import { onAuthStateChanged, type User } from "firebase/auth";
+import { auth, db } from "@/lib/firebase";
 import { useAppLanguage } from "@/app/component/AppLanguage";
 import {
   collection,
@@ -1783,12 +1784,19 @@ export default function StudyDataPage() {
     }).format(date);
   }
 
+  const [authUser, setAuthUser] = useState<User | null>(null);
+  const [authReady, setAuthReady] = useState(false);
+  useEffect(() => onAuthStateChanged(auth, (user) => { setAuthUser(user); setAuthReady(true); }), []);
+
   useEffect(() => {
+    if (!authReady) return;
+    if (!authUser) { setStudyRecords([]); setDeckLanguages({}); setLoading(false); return; }
+    const uid = authUser.uid;
     async function loadRecords() {
       try {
         const [snapshot, deckSnapshot] = await Promise.all([
-          getDocs(collection(db, "studyRecords")),
-          getDocs(collection(db, "decks")),
+          getDocs(collection(db, "users", uid, "studyRecords")),
+          getDocs(collection(db, "users", uid, "decks")),
         ]);
         const languages: Record<string, string> = {};
         for (const item of deckSnapshot.docs) {
@@ -1831,15 +1839,17 @@ export default function StudyDataPage() {
     }
 
     loadRecords();
-  }, []);
+  }, [authReady, authUser]);
 
   const deleteStudyRecord = async (recordId: string) => {
     if (!window.confirm(text.deleteConfirm)) {
       return;
     }
 
+    const uid = auth.currentUser?.uid;
+    if (!uid) return;
     try {
-      await deleteDoc(doc(db, "studyRecords", recordId));
+      await deleteDoc(doc(db, "users", uid, "studyRecords", recordId));
 
       setStudyRecords((records) =>
         records.filter((record) => record.id !== recordId)
