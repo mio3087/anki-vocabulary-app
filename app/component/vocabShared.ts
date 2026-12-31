@@ -55,6 +55,59 @@ export type StudyRecord = {
 
 export type Labels = Record<string, string>;
 
+export type BackupData = {
+  decks: Deck[];
+  folders: Folder[];
+  studyRecords: StudyRecord[];
+  settings: Record<string, string>;
+  version: number;
+};
+
+export type ImportWord = {
+  word?: string;
+  front?: string;
+  pronunciation?: string;
+  pinyin?: string;
+  americanSpelling?: string;
+  meaning?: string;
+  japanese?: string;
+  register?: string;
+  collocation?: string;
+  example?: string;
+  exampleMeaning?: string;
+  exampleJapanese?: string;
+  reviews?: number;
+  reviewCount?: number;
+  correctCount?: number;
+  wrongCount?: number;
+  incorrectCount?: number;
+  lastRating?: string;
+  learningStatus?: string;
+  dueAt?: number | string | null;
+  nextReviewAt?: number | string | null;
+  lastReviewedAt?: number;
+};
+
+export type ImportDeck = {
+  name: string;
+  language?: string;
+  languageCode?: string;
+  folderId?: string | null;
+  coverImageUrl?: string;
+  words: ImportWord[];
+};
+
+export type ReplacePlan = {
+  decks: Deck[];
+  sourceDecks: number;
+  sourceWords: number;
+  renamed: string[];
+  split: string[];
+  skipped: string[];
+  emptySkipped: number;
+};
+
+
 // --------------------------------------------------
 // 翻訳
 // --------------------------------------------------
