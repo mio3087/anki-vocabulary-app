@@ -1,8 +1,7 @@
-
 import type { Metadata, Viewport } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
 import "./globals.css";
-import AnkiSidebar from "@/app/component/AnkiSidebar";
+import KotobaSidebar from "@/app/component/KotobaSidebar";
 import { AppLanguageProvider } from "@/app/component/AppLanguage";
 import RegisterServiceWorker from "@/app/component/RegisterServiceWorker";
 
@@ -17,14 +16,13 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "単語デッキ",
-  description:
-    "単語デッキ・学習データ・データ管理・設定だけの単語アプリ",
+  title: "Kotoba Poket | 言葉ポケット",
+  description: "世界の言葉を楽しく学ぶ、無料の単語学習アプリ",
   manifest: "/manifest.json",
   appleWebApp: {
     capable: true,
     statusBarStyle: "default",
-    title: "単語暗記",
+    title: "Kotoba Poket",
   },
   icons: {
     icon: "/icons/icon-192.png",
@@ -49,7 +47,7 @@ export default function RootLayout({
       <body className="min-h-full flex flex-col">
         <RegisterServiceWorker />
         <AppLanguageProvider>
-          <AnkiSidebar />
+          <KotobaSidebar />
           {children}
         </AppLanguageProvider>
       </body>

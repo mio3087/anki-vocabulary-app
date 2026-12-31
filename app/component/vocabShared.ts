@@ -256,7 +256,7 @@ export function saveFullBackup(decks: Deck[], folders: Folder[], records: StudyR
     },
     decks, folders, studyRecords: records, settings,
   };
-  triggerDownload(new Blob([JSON.stringify(payload)], { type: "application/json" }), `anki-full-backup-${stampNow()}.json`);
+  triggerDownload(new Blob([JSON.stringify(payload)], { type: "application/json" }), `kotoba-poket-full-backup-${stampNow()}.json`
   const now = new Date().toISOString();
   try { localStorage.setItem("anki-last-backup-at", now); } catch {}
   return now;
