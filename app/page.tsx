@@ -194,12 +194,74 @@ export default function Page() {
 
   const totalXp = records.reduce((n, r) => n + xpOf(r.correct, r.incorrect), 0);
 
-  const langName = (code: string) => {
-    if (language === "ja") return languageLabelJa(code);
+    const langName = (code: string) => {
+    const namesJa: Record<string, string> = {
+      "en": "英語",
+      "en-US": "英語",
+      "fr": "フランス語",
+      "fr-FR": "フランス語",
+      "it": "イタリア語",
+      "it-IT": "イタリア語",
+      "zh": "中国語",
+      "zh-CN": "中国語（簡体字）",
+      "zh-TW": "中国語（繁体字）",
+      "de": "ドイツ語",
+      "de-DE": "ドイツ語",
+      "es": "スペイン語",
+      "es-ES": "スペイン語",
+      "ko": "韓国語",
+      "ko-KR": "韓国語",
+      "id": "インドネシア語",
+      "ru": "ロシア語",
+      "pt": "ポルトガル語",
+      "pt-PT": "ポルトガル語",
+      "vi": "ベトナム語",
+      "th": "タイ語",
+      "nl": "オランダ語",
+      "sv": "スウェーデン語",
+      "ar": "アラビア語",
+      "hi": "ヒンディー語",
+      "tr": "トルコ語",
+      "pl": "ポーランド語",
+      "el": "ギリシャ語",
+      "he": "ヘブライ語",
+      "uk": "ウクライナ語",
+      "ms": "マレー語",
+      "fil": "フィリピン語",
+      "sw": "スワヒリ語",
+      "yo": "ヨルバ語",
+      "ig": "イボ語",
+      "nb": "ノルウェー語",
+      "nb-NO": "ノルウェー語",
+      "da": "デンマーク語",
+      "da-DK": "デンマーク語",
+      "is": "アイスランド語",
+      "is-IS": "アイスランド語",
+      "ro": "ルーマニア語",
+      "ro-RO": "ルーマニア語",
+      "ca": "カタルーニャ語",
+      "ca-ES": "カタルーニャ語",
+      "la": "ラテン語",
+    };
+
+    const base = code.split("-")[0];
+    const japaneseName =
+      namesJa[code] ??
+      namesJa[base] ??
+      languageLabelJa(code);
+
+    if (language === "ja") {
+      return japaneseName;
+    }
+
     try {
-      const base = code.split("-")[0];
-      return new Intl.DisplayNames([language], { type: "language" }).of(base) ?? languageLabelJa(code);
-    } catch { return languageLabelJa(code); }
+      return (
+        new Intl.DisplayNames([language], { type: "language" }).of(base) ??
+        japaneseName
+      );
+    } catch {
+      return japaneseName;
+    }
   };
 
   // ---- speech ----
