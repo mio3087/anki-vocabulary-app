@@ -1,7 +1,6 @@
-
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, type CSSProperties } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 
@@ -24,7 +23,7 @@ import { useLanguage } from "@/app/component/AppLanguage";
 import LanguagePicker from "@/app/component/LanguagePicker";
 
 // ========================================
-// ブランドカラー
+// Kotoba Poket ブランドカラー
 // ========================================
 
 const BRAND = {
@@ -50,6 +49,7 @@ const translations = {
     "sidebar.mainMenu": "メインメニュー",
     "sidebar.navigation": "ナビゲーション",
   },
+
   en: {
     "nav.decks": "Word Decks",
     "nav.studyData": "Study Data",
@@ -65,16 +65,15 @@ const translations = {
 };
 
 // ========================================
-// ボタン共通スタイル
+// メニューボタン
 // ========================================
 
-const squareButtonStyle: React.CSSProperties = {
+const squareButtonStyle: CSSProperties = {
   width: 44,
   height: 44,
   display: "flex",
   alignItems: "center",
   justifyContent: "center",
-  border: "1px solid rgba(231,229,228,0.8)",
   cursor: "pointer",
 };
 
@@ -110,17 +109,34 @@ export default function KotobaSidebar() {
 
   // 表示言語
   const currentTranslations =
-    translations[language as keyof typeof translations] ?? translations.en;
+    translations[language as keyof typeof translations] ??
+    translations.en;
 
   const t = (key: keyof typeof translations.ja) =>
     currentTranslations[key] ?? translations.en[key];
 
   // メニュー項目
   const mainItems = [
-    { label: t("nav.decks"), href: "/", icon: Layers3 },
-    { label: t("nav.studyData"), href: "/study-data", icon: BarChart3 },
-    { label: t("nav.dataManagement"), href: "/data-management", icon: Database },
-    { label: t("nav.settings"), href: "/settings", icon: Settings2 },
+    {
+      label: t("nav.decks"),
+      href: "/",
+      icon: Layers3,
+    },
+    {
+      label: t("nav.studyData"),
+      href: "/study-data",
+      icon: BarChart3,
+    },
+    {
+      label: t("nav.dataManagement"),
+      href: "/data-management",
+      icon: Database,
+    },
+    {
+      label: t("nav.settings"),
+      href: "/settings",
+      icon: Settings2,
+    },
   ];
 
   // ナビゲーション項目
@@ -133,7 +149,8 @@ export default function KotobaSidebar() {
 
     const active =
       pathname === item.href ||
-      (item.href !== "/" && pathname.startsWith(`${item.href}/`));
+      (item.href !== "/" &&
+        pathname.startsWith(`${item.href}/`));
 
     return (
       <Link
@@ -167,7 +184,9 @@ export default function KotobaSidebar() {
           }}
         />
 
-        <span className="min-w-0 flex-1">{item.label}</span>
+        <span className="min-w-0 flex-1">
+          {item.label}
+        </span>
 
         {active && (
           <span
@@ -188,21 +207,44 @@ export default function KotobaSidebar() {
   useEffect(() => {
     const root = document.documentElement;
 
-    root.style.setProperty("--anki-theme-color", BRAND.primary);
-    root.style.setProperty("--anki-theme-light", BRAND.light);
-    root.style.setProperty("--anki-theme-dark", BRAND.dark);
+    root.style.setProperty(
+      "--anki-theme-color",
+      BRAND.primary
+    );
 
-    // 新しいブランドカラー用の変数
-    root.style.setProperty("--kotoba-theme-color", BRAND.primary);
-    root.style.setProperty("--kotoba-theme-light", BRAND.light);
-    root.style.setProperty("--kotoba-theme-dark", BRAND.dark);
+    root.style.setProperty(
+      "--anki-theme-light",
+      BRAND.light
+    );
+
+    root.style.setProperty(
+      "--anki-theme-dark",
+      BRAND.dark
+    );
+
+    root.style.setProperty(
+      "--kotoba-theme-color",
+      BRAND.primary
+    );
+
+    root.style.setProperty(
+      "--kotoba-theme-light",
+      BRAND.light
+    );
+
+    root.style.setProperty(
+      "--kotoba-theme-dark",
+      BRAND.dark
+    );
   }, []);
 
-  // メニュー表示中のスクロール制御・Escキー対応
+  // スクロール制御・Escキー対応
   useEffect(() => {
     if (!open) return;
 
-    const previousOverflow = document.body.style.overflow;
+    const previousOverflow =
+      document.body.style.overflow;
+
     document.body.style.overflow = "hidden";
 
     function handleKeyDown(event: KeyboardEvent) {
@@ -214,15 +256,37 @@ export default function KotobaSidebar() {
     window.addEventListener("keydown", handleKeyDown);
 
     return () => {
-      document.body.style.overflow = previousOverflow;
-      window.removeEventListener("keydown", handleKeyDown);
+      document.body.style.overflow =
+        previousOverflow;
+
+      window.removeEventListener(
+        "keydown",
+        handleKeyDown
+      );
     };
   }, [open]);
 
   return (
     <>
+      {/* ========================================
+          メニューボタン専用の余白
+
+          この余白があることで、
+          全ページの見出しとボタンが
+          重ならなくなる。
+      ======================================== */}
+
+      <div
+        aria-hidden="true"
+        className="h-20 w-full shrink-0 md:h-20"
+      />
+
       {/* メニューを開くボタン */}
-      <div className="fixed left-4 top-4 z-[60]">
+
+      <div
+        className="fixed left-4 top-4 z-[60]
+          md:left-6 md:top-5"
+      >
         <button
           type="button"
           onClick={() => setOpen(true)}
@@ -230,36 +294,50 @@ export default function KotobaSidebar() {
           aria-expanded={open}
           aria-controls="kotoba-sidebar"
           style={squareButtonStyle}
-          className="rounded-2xl border border-stone-200/80
-            bg-[#F7F6F2]/95 text-stone-700 font-sans
-            shadow-sm backdrop-blur
+          className="rounded-2xl
+            border border-stone-200/80
+            bg-[#F7F6F2]/95
+            text-stone-700
+            font-sans
+            shadow-sm
+            backdrop-blur
             transition-all duration-200
-            hover:bg-white hover:shadow-md active:scale-95"
+            hover:bg-white
+            hover:shadow-md
+            active:scale-95"
         >
           <Menu size={21} strokeWidth={1.7} />
         </button>
       </div>
 
       {/* 背景オーバーレイ */}
+
       {open && (
         <button
           type="button"
           aria-label={t("nav.close")}
           onClick={() => setOpen(false)}
-          className="fixed inset-0 z-[70] bg-stone-950/30
+          className="fixed inset-0 z-[70]
+            bg-stone-950/30
             backdrop-blur-[2px]"
         />
       )}
 
-      {/* サイドバー */}
+      {/* ========================================
+          サイドバー
+      ======================================== */}
+
       <aside
         id="kotoba-sidebar"
         aria-label={t("sidebar.mainMenu")}
         aria-hidden={!open}
         className={`fixed inset-y-0 left-0 z-[80]
           flex w-[min(340px,88vw)] flex-col
-          border-r border-stone-200/80 bg-[#F7F6F2]
-          text-stone-800 shadow-2xl font-sans
+          border-r border-stone-200/80
+          bg-[#F7F6F2]
+          text-stone-800
+          shadow-2xl
+          font-sans
           transition-transform duration-300 ease-out
           ${
             open
@@ -267,8 +345,14 @@ export default function KotobaSidebar() {
               : "-translate-x-full pointer-events-none"
           }`}
       >
-        {/* ロゴ・ヘッダー */}
-        <div className="flex items-center justify-between px-5 pb-2 pt-6">
+        {/* ========================================
+            ロゴ・ヘッダー
+        ======================================== */}
+
+        <div
+          className="flex items-center justify-between
+            px-5 pb-2 pt-6"
+        >
           <Link
             href="/"
             onClick={() => setOpen(false)}
@@ -276,17 +360,21 @@ export default function KotobaSidebar() {
             style={{ textDecoration: "none" }}
           >
             {/* Kotoba Poket Kロゴ */}
+
             <span
-              className="flex h-10 w-10 shrink-0 items-center
-                justify-center rounded-xl text-xl
-                font-bold text-white shadow-sm"
+              className="flex h-10 w-10 shrink-0
+                items-center justify-center
+                rounded-xl text-xl
+                font-bold text-white
+                shadow-sm"
               style={{ background: BRAND.primary }}
             >
               K
             </span>
 
             <span
-              className="text-xl font-semibold tracking-tight text-stone-900"
+              className="text-xl font-semibold
+                tracking-tight text-stone-900"
               style={{
                 background: "transparent",
                 border: "none",
@@ -301,10 +389,13 @@ export default function KotobaSidebar() {
             type="button"
             onClick={() => setOpen(false)}
             aria-label={t("nav.close")}
-            className="flex h-9 w-9 shrink-0 items-center
-              justify-center rounded-full text-stone-400
-              transition hover:bg-stone-200/70
-              hover:text-stone-800 active:scale-95"
+            className="flex h-9 w-9 shrink-0
+              items-center justify-center
+              rounded-full text-stone-400
+              transition
+              hover:bg-stone-200/70
+              hover:text-stone-800
+              active:scale-95"
             style={{
               background: "transparent",
               border: "none",
@@ -315,7 +406,10 @@ export default function KotobaSidebar() {
           </button>
         </div>
 
-        {/* ナビゲーション */}
+        {/* ========================================
+            ナビゲーション
+        ======================================== */}
+
         <nav
           className="flex-1 overflow-y-auto px-3 py-6"
           aria-label={t("sidebar.navigation")}
@@ -325,48 +419,73 @@ export default function KotobaSidebar() {
           </div>
         </nav>
 
-        {/* 下部メニュー */}
-        <div className="mx-4 border-t border-stone-200/80 px-1 pb-5 pt-4">
+        {/* ========================================
+            下部メニュー
+        ======================================== */}
+
+        <div
+          className="mx-4 border-t
+            border-stone-200/80
+            px-1 pb-5 pt-4"
+        >
+          {/* 言語切り替え */}
+
           <div className="mb-3 flex">
-            <LanguagePicker compact placement="up" />
+            <LanguagePicker
+              compact
+              placement="up"
+            />
           </div>
 
           {/* ログイン済み */}
+
           {authUser ? (
             <div className="flex items-center gap-2">
-              <span className="min-w-0 flex-1 truncate text-xs text-stone-400">
+              <span
+                className="min-w-0 flex-1
+                  truncate text-xs text-stone-400"
+              >
                 {authUser.email ?? ""}
               </span>
 
               <button
                 type="button"
                 onClick={() => void handleLogout()}
-                className="flex shrink-0 items-center gap-1.5
-                  rounded-full px-3 py-1.5 text-xs font-medium
+                className="flex shrink-0 items-center
+                  gap-1.5 rounded-full
+                  px-3 py-1.5
+                  text-xs font-medium
                   text-stone-600 transition
-                  hover:bg-stone-200/70 hover:text-stone-900
+                  hover:bg-stone-200/70
+                  hover:text-stone-900
                   active:scale-95"
                 style={{
                   background: "transparent",
-                  border: "1px solid rgba(120,113,108,0.35)",
+                  border:
+                    "1px solid rgba(120,113,108,0.35)",
                   cursor: "pointer",
                 }}
               >
                 <LogOut size={14} strokeWidth={1.7} />
+
                 {t("nav.logout")}
               </button>
             </div>
           ) : (
             /* 未ログイン */
+
             <Link
               href="/login"
               onClick={() => setOpen(false)}
-              className="flex items-center gap-2 rounded-full
-                px-3 py-2 text-sm font-medium text-stone-700
-                transition hover:bg-stone-200/70"
+              className="flex items-center gap-2
+                rounded-full px-3 py-2
+                text-sm font-medium
+                text-stone-700 transition
+                hover:bg-stone-200/70"
               style={{
                 textDecoration: "none",
-                border: "1px solid rgba(120,113,108,0.35)",
+                border:
+                  "1px solid rgba(120,113,108,0.35)",
               }}
             >
               <UserRound size={16} strokeWidth={1.7} />
