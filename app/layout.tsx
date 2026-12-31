@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
 import "./globals.css";
+
 import KotobaSidebar from "@/app/component/KotobaSidebar";
 import { AppLanguageProvider } from "@/app/component/AppLanguage";
 import RegisterServiceWorker from "@/app/component/RegisterServiceWorker";
@@ -46,6 +47,7 @@ export default function RootLayout({
     >
       <body className="min-h-full flex flex-col">
         <RegisterServiceWorker />
+
         <AppLanguageProvider>
           <KotobaSidebar />
           {children}
